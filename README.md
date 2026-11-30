@@ -1,56 +1,48 @@
-# Welcome to your Expo app 👋
+# Weightlifting
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+One free, open-source app for weightlifting, food and running that is **local-only**:
+no accounts, no servers, no cloud, no analytics, no internet. All user data stays
+encrypted on the phone. Android first (Google-free, APKs, GrapheneOS-ready), iOS later.
 
-## Get started
+Concept and stress test: https://claude.ai/artifact/BmsvvWCvKQNAgV64FySVNS
 
-1. Install dependencies
+## Principles
 
-   ```bash
-   npm install
-   ```
+- **Local-only:** release builds have no INTERNET permission.
+- **No Google:** no Play Services, ML Kit, Firebase or Play Store.
+- **Encrypted:** personal data in SQLCipher, key in Android Keystore / iOS Keychain.
+- **No tracking:** no analytics, no crash reporting, no user counts.
+- **Free forever:** no ads, no purchases, no subscription. MIT licence.
+- **Portable:** encrypted export file, delete-all in one tap.
 
-2. Start the app
-
-   ```bash
-   npx expo start
-   ```
-
-In the output, you'll find options to open the app in a
-
-- [development build](https://docs.expo.dev/develop/development-builds/introduction/)
-- [Android emulator](https://docs.expo.dev/workflow/android-studio-emulator/)
-- [iOS simulator](https://docs.expo.dev/workflow/ios-simulator/)
-- [Expo Go](https://expo.dev/go), a limited sandbox for trying out app development with Expo
-
-You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
-
-## Get a fresh project
-
-When you're ready, run:
+## Run it
 
 ```bash
-npm run reset-project
+npm install
+make up          # phone over USB/Wi-Fi, opens in Expo Go
 ```
 
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
+Expo Go is enough until phase 1 adds native modules (op-sqlite + SQLCipher).
+After that you need a dev build: `npm run android` (needs a JDK and the Android SDK).
 
-### Other setup steps
+## Release builds
 
-- To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
-- Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
+`APP_VARIANT=release` turns on the local-only manifest (see `plugins/with-local-only.js`):
+INTERNET removed, cloud backup and device transfer excluded. Check every release with:
 
-## Learn more
+```bash
+aapt dump permissions app-release.apk   # must not list INTERNET
+```
 
-To learn more about developing your project with Expo, look at the following resources:
+## Roadmap
 
-- [Expo documentation](https://docs.expo.dev/): Learn fundamentals, or go into advanced topics with our [guides](https://docs.expo.dev/guides).
-- [Learn Expo tutorial](https://docs.expo.dev/tutorial/introduction/): Follow a step-by-step tutorial where you'll create a project that runs on Android, iOS, and the web.
-
-## Join the community
-
-Join our community of developers creating universal apps.
-
-- [Expo on GitHub](https://github.com/expo/expo): View our open source platform and contribute.
-- [Discord community](https://chat.expo.dev): Chat with Expo users and ask questions.
+| Phase | Content | Status |
+|---|---|---|
+| 0. Scaffold | Expo app, tabs, local-only Android config | done |
+| 1. Core | Encrypted DB, key handling, app lock, export/import, delete, migrations | next |
+| 2. Lifting | Exercises, templates, set types, rest timer, history, PRs, graphs | |
+| 3. First release | Signed APK on GitHub + Obtainium, GrapheneOS test | |
+| 4. Food | NEVO + Open Food Facts pipeline, search, presets, macros/micros | |
+| 5. Scanners | ZXing barcodes, Tesseract label scanner | |
+| 6. Running | GPS service, filtering, PRs, canvas routes | |
+| 7. Stores and polish | IzzyOnDroid, F-Droid prep, CSV, accessibility | |

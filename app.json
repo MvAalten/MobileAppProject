@@ -1,14 +1,15 @@
 {
   "expo": {
-    "name": "MobileAppProject",
-    "slug": "MobileAppProject",
+    "name": "Weightlifting",
+    "slug": "weightlifting-app",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "mobileappproject",
+    "scheme": "weightlifting",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "bundleIdentifier": "app.weightlifting.local"
     },
     "android": {
       "adaptiveIcon": {
@@ -17,11 +18,9 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
-    },
-    "web": {
-      "output": "server",
-      "favicon": "./assets/images/favicon.png"
+      "predictiveBackGestureEnabled": false,
+      "package": "app.weightlifting.local",
+      "allowBackup": false
     },
     "plugins": [
       "expo-router",
@@ -32,7 +31,8 @@
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 76
         }
-      ]
+      ],
+      "./plugins/with-local-only"
     ],
     "experiments": {
       "typedRoutes": true,
