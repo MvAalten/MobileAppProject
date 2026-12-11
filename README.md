@@ -21,6 +21,8 @@ Needs Node, Python 3.12+ and GNU make. On Windows, install make with
 
 No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, etc.
 
+CI runs `make check` on Linux and Windows for every pull request (`.github/workflows/check.yml`).
+
 Python lives in `tools/` (reference-data build scripts) and is configured in `pyproject.toml`.
 
 ## Expo template notes
