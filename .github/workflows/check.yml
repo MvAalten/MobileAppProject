@@ -34,8 +34,8 @@ jobs:
 
       - run: npm ci
 
-      - name: Python venv with ruff
+      - name: Python venv with ruff and pytest
         run: make venv
 
-      - name: Lint + typecheck
+      - name: Lint + typecheck + tests
         run: make check

@@ -10,13 +10,14 @@ Needs Node, Python 3.12+ and GNU make. On Windows, install make with
 
 | Command | What it does |
 | --- | --- |
-| `make setup` | `npm install` + Python venv in `.venv` with ruff |
+| `make setup` | `npm install` + Python venv in `.venv` with ruff and pytest |
 | `make` | Start Metro and open the app in Expo Go (USB if plugged in, else Wi-Fi) |
 | `make usb` / `make wifi` / `make tunnel` / `make web` | Pick a connection mode |
-| `make check` | Lint + typecheck: run before every commit |
+| `make check` | Lint + typecheck + tests: run before every commit |
 | `make lint` | ESLint for the app, ruff for `tools/` |
 | `make format` | ruff autofix + format for Python |
 | `make typecheck` | `tsc --noEmit` |
+| `make test` | pytest for `tools/` |
 | `make doctor` | `expo-doctor` |
 
 No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, etc.

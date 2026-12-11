@@ -12,11 +12,12 @@
 #   make PORT=8082                 use another Metro port
 #
 # Quality
-#   make setup      install npm packages and the Python venv with ruff
-#   make check      everything CI should run: lint + typecheck
+#   make setup      install npm packages and the Python venv with ruff + pytest
+#   make check      everything CI should run: lint + typecheck + tests
 #   make lint       ESLint (app) + ruff (tools/)
 #   make format     ruff format + autofix for Python
 #   make typecheck  tsc --noEmit
+#   make test       pytest for tools/
 #   make doctor     expo-doctor
 #
 # No make on Windows? The app modes also work via npm: npm run dev, npm run dev:usb, ...
@@ -42,12 +43,12 @@ NODE_STAMP := node_modules/.package-lock.json
 .DEFAULT_GOAL := start
 .NOTPARALLEL:
 .PHONY: help start usb wifi tunnel web install setup venv \
-        check lint lint-js lint-py format typecheck doctor
+        check lint lint-js lint-py format typecheck test doctor
 
 help:
 	@echo Run:     make [start] / usb / wifi / tunnel / web
 	@echo Setup:   make setup
-	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / doctor
+	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / doctor
 
 # ---- run --------------------------------------------------------------
 
@@ -85,7 +86,7 @@ $(RUFF): requirements-dev.txt
 
 # ---- quality ----------------------------------------------------------
 
-check: lint typecheck
+check: lint typecheck test
 
 lint: lint-js lint-py
 
@@ -102,6 +103,9 @@ format: $(RUFF)
 
 typecheck: $(NODE_STAMP)
 	npx tsc --noEmit
+
+test: $(RUFF)
+	$(VENV_PY) -m pytest
 
 doctor: $(NODE_STAMP)
 	npx expo-doctor

@@ -15,7 +15,8 @@ def check_digit_ok(digits: str) -> bool:
 def normalise_gtin14(raw: str) -> str | None:
     """Return the barcode as a 14-digit GTIN, or None if it is invalid or a weighed code."""
     digits = raw.strip()
-    if not digits.isdigit() or len(digits) not in (8, 12, 13, 14):
+    # isascii(): str.isdigit() also accepts e.g. Arabic-Indic digits.
+    if not (digits.isascii() and digits.isdigit()) or len(digits) not in (8, 12, 13, 14):
         return None
     gtin = digits.zfill(14)
     if not check_digit_ok(gtin):

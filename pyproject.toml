@@ -26,3 +26,8 @@ select = [
 
 [tool.ruff.format]
 quote-style = "double"
+
+[tool.pytest.ini_options]
+testpaths = ["tools"]
+pythonpath = ["tools/refdata"]
+addopts = "-q"
