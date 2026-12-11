@@ -1,0 +1,28 @@
+# Python tooling for the reference-data build scripts in tools/.
+# The app itself is TypeScript; this file only configures ruff.
+
+[project]
+name = "mobileappproject-tools"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["tools"]
+extend-exclude = ["node_modules", ".expo", "android", "ios"]
+
+[tool.ruff.lint]
+select = [
+  "E",   # pycodestyle errors
+  "W",   # pycodestyle warnings
+  "F",   # pyflakes
+  "I",   # import sorting
+  "B",   # bugbear
+  "UP",  # pyupgrade
+  "SIM", # simplify
+  "RUF", # ruff-specific
+]
+
+[tool.ruff.format]
+quote-style = "double"
