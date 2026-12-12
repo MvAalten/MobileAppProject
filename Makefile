@@ -13,11 +13,15 @@
 #
 # Quality
 #   make setup      install npm packages and the Python venv with ruff + pytest
-#   make check      everything CI should run: lint + typecheck + tests
+#   make check      everything CI should run: lint + typecheck + tests + deps
 #   make lint       ESLint (app) + ruff (tools/)
 #   make format     ruff format + autofix for Python
 #   make typecheck  tsc --noEmit
-#   make test       pytest for tools/
+#   make test       all tests: test-py + test-deps + test-js
+#   make test-py    pytest for tools/
+#   make test-deps  node --test for scripts/check-deps.js
+#   make test-js    Jest for the app (src/)
+#   make deps       license + banned-package check of production dependencies
 #   make doctor     expo-doctor
 #
 # No make on Windows? The app modes also work via npm: npm run dev, npm run dev:usb, ...
@@ -43,12 +47,12 @@ NODE_STAMP := node_modules/.package-lock.json
 .DEFAULT_GOAL := start
 .NOTPARALLEL:
 .PHONY: help start usb wifi tunnel web install setup venv \
-        check lint lint-js lint-py format typecheck test doctor
+        check lint lint-js lint-py format typecheck test test-py test-deps test-js deps doctor
 
 help:
 	@echo Run:     make [start] / usb / wifi / tunnel / web
 	@echo Setup:   make setup
-	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / doctor
+	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / test-py / test-deps / test-js / deps / doctor
 
 # ---- run --------------------------------------------------------------
 
@@ -86,7 +90,7 @@ $(RUFF): requirements-dev.txt
 
 # ---- quality ----------------------------------------------------------
 
-check: lint typecheck test
+check: lint typecheck test deps
 
 lint: lint-js lint-py
 
@@ -104,8 +108,19 @@ format: $(RUFF)
 typecheck: $(NODE_STAMP)
 	npx tsc --noEmit
 
-test: $(RUFF)
+test: test-py test-deps test-js
+
+test-py: $(RUFF)
 	$(VENV_PY) -m pytest
+
+test-deps:
+	node --test scripts/check-deps.test.js
+
+test-js: $(NODE_STAMP)
+	npx jest
+
+deps: $(NODE_STAMP)
+	node scripts/check-deps.js
 
 doctor: $(NODE_STAMP)
 	npx expo-doctor
