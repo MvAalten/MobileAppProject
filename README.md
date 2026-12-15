@@ -15,17 +15,18 @@ Needs Node, Python 3.12+ and GNU make. On Windows, install make with
 | `make usb` / `make wifi` / `make tunnel` / `make web` | Pick a connection mode |
 | `make android` | Start the emulator, build + install the dev build, start Metro; see [Android emulator](#android-emulator) |
 | `make emulator` / `make avd` | Only start the emulator / only create it |
-| `make check` | Lint + typecheck + tests + deps + release-manifest: run before every commit |
+| `make check` | Lint + typecheck + tests + deps + release-manifest + op-sqlite: run before every commit |
 | `make lint` | ESLint for the app, ruff for `tools/` |
 | `make format` | ruff autofix + format for Python |
 | `make typecheck` | `tsc --noEmit` |
 | `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-release-manifest` (`node --test` for the no-network plugin and its guard), `test-js` (Jest for the app in `src/`) |
-| `make test-py` / `make test-deps` / `make test-release-manifest` / `make test-js` | Run one of the four suites |
+| `make test-py` / `make test-deps` / `make test-release-manifest` / `make test-op-sqlite` / `make test-js` | Run one of the five suites |
 | `make deps` | Fail if a production dependency has a non-open-source license or is banned (Google/Firebase, telemetry, `expo-updates`); see `scripts/check-deps.js` |
 | `make release-manifest` | Fail if release builds could get network permissions; see [No network in release builds](#no-network-in-release-builds) |
+| `make op-sqlite` | Fail unless op-sqlite is pinned and built with SQLCipher only; see [Encrypted database](#encrypted-database) |
 | `make doctor` | `expo-doctor` |
 
-No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm test` (Jest), `npm run test:deps`, `npm run test:release-manifest`, etc. `npm run check` runs lint, typecheck, Jest, the script tests, the deps guard and the release-manifest guard, but not the Python tests (use `make check` for those).
+No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm run check:op-sqlite`, `npm test` (Jest), `npm run test:deps`, `npm run test:release-manifest`, `npm run test:op-sqlite`, etc. `npm run check` runs lint, typecheck, Jest, the script tests, the deps guard, the release-manifest guard and the op-sqlite guard, but not the Python tests (use `make check` for those).
 
 CI runs `make check` on Linux and Windows for every pull request (`.github/workflows/check.yml`).
 
@@ -88,6 +89,42 @@ aapt dump permissions app/build/outputs/apk/release/app-release.apk
 
 Neither command may list `android.permission.INTERNET`. The same commands on
 `app-debug.apk` still list it.
+
+## Encrypted database
+
+All personal data goes into one SQLCipher-encrypted SQLite file, `fitness.db`, in the app's private
+storage (`/data/data/com.mvaalten.healthapp/databases/` on Android). It uses
+[`@op-engineering/op-sqlite`](https://github.com/OP-Engineering/op-sqlite) (MIT), built with SQLCipher
+through the `"op-sqlite": { "sqlcipher": true }` block in `package.json`. Because this is native code,
+the app needs a development build (`make android`), not Expo Go.
+
+- `src/db/` holds the code. `openDatabase(key)` takes a raw 256-bit key (64 hex characters), opens the
+  file with it and checks that SQLCipher is active (`PRAGMA cipher_version`) and that the file can be
+  read. It throws `DatabaseOpenError` otherwise; it never falls back to an unencrypted database.
+  Only `src/db/native.ts` imports op-sqlite, so tests mock that file.
+- **The key is not secret yet.** `src/db/key-provider.ts` has a dev-only provider with a fixed, labelled
+  dev key. In release builds it throws, so Settings shows a storage error. The next ticket replaces it
+  with a random key kept in the Android Keystore.
+- Settings shows `Storage: encrypted (SQLCipher <version>)` when it works, `Storage: error - <message>` when it doesn't, and `Storage: not available on web` in the web build.
+- What ships: SQLCipher (BSD-3-Clause) as C source inside the op-sqlite npm package, and OpenSSL 3
+  (Apache-2.0) from the Maven package `io.github.ronickg:openssl`, which Gradle downloads at build time.
+  That AAR is a prebuilt binary from one maintainer's Maven Central namespace (a fork of Google's
+  ndkports), not an official OpenSSL build. Its version is fixed only through the pinned op-sqlite
+  version, and no checksum is verified yet. `make deps` only checks npm packages, so it does not see
+  OpenSSL; see `docs/decisions.md`. Nothing is downloaded at runtime.
+- `make op-sqlite` (part of `make check`) fails unless the `op-sqlite` block is exactly
+  `{ "sqlcipher": true }` and op-sqlite is pinned to one exact version in both `package.json` and
+  `package-lock.json`. Without the block the app would silently build plain SQLite, and other keys
+  (`libsql`, `turso`) switch on prebuilt, network-capable binaries that ship inside the package.
+- A `fitness.db` that is not encrypted with the expected key (for example a plaintext file) is
+  rejected with an error. It is not migrated or deleted.
+- iOS is not built or checked yet: there SQLCipher uses the `OpenSSL-Universal` CocoaPod.
+- To check on the emulator that the file is encrypted (its first bytes must not be `SQLite format 3`):
+  ```bash
+  adb exec-out run-as com.mvaalten.healthapp cat databases/fitness.db | head -c 16 | xxd
+  ```
+- The op-sqlite version is pinned. After changing it or the `op-sqlite` block, rebuild with
+  `npx expo prebuild --clean` / `make android`.
 
 ## Expo template notes
 

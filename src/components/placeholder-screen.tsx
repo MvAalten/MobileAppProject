@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -8,10 +9,12 @@ import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 type PlaceholderScreenProps = {
   title: string;
   description: string;
+  /** Optional extra content under the description, such as a status line. */
+  children?: ReactNode;
 };
 
 /** Temporary screen body for a tab whose feature is not built yet. */
-export function PlaceholderScreen({ title, description }: PlaceholderScreenProps) {
+export function PlaceholderScreen({ title, description, children }: PlaceholderScreenProps) {
   return (
     <ThemedView style={styles.container}>
       <SafeAreaView style={styles.safeArea}>
@@ -21,6 +24,7 @@ export function PlaceholderScreen({ title, description }: PlaceholderScreenProps
         <ThemedText themeColor="textSecondary" style={styles.centerText}>
           {description}
         </ThemedText>
+        {children}
       </SafeAreaView>
     </ThemedView>
   );
