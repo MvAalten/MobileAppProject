@@ -8,6 +8,11 @@
 #   make tunnel     any network (school / guest Wi-Fi that blocks devices)
 #   make web        open in a browser window
 #
+# Run the dev build on the Android emulator (needs the Android SDK, see README)
+#   make android    start the emulator, build + install the app, start Metro
+#   make emulator   only start the emulator (and wait until it has booted)
+#   make avd        create the emulator once (AVD=fitness_api36)
+#
 #   make wifi PHONE=192.168.2.14   also adb-connect that phone and auto-open Expo Go
 #   make PORT=8082                 use another Metro port
 #
@@ -48,11 +53,12 @@ NODE_STAMP := node_modules/.package-lock.json
 
 .DEFAULT_GOAL := start
 .NOTPARALLEL:
-.PHONY: help start usb wifi tunnel web install setup venv \
+.PHONY: help start usb wifi tunnel web android emulator avd install setup venv \
         check lint lint-js lint-py format typecheck test test-py test-deps test-release-manifest test-js deps release-manifest doctor
 
 help:
 	@echo Run:     make [start] / usb / wifi / tunnel / web
+	@echo Android: make android / emulator / avd
 	@echo Setup:   make setup
 	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / test-py / test-deps / test-release-manifest / test-js / deps / release-manifest / doctor
 
@@ -72,6 +78,15 @@ tunnel: $(NODE_STAMP)
 
 web: $(NODE_STAMP)
 	npx expo start --web --port $(PORT)
+
+android: $(NODE_STAMP)
+	node scripts/android.js run
+
+emulator:
+	node scripts/android.js emulator
+
+avd:
+	node scripts/android.js avd
 
 # ---- setup ------------------------------------------------------------
 

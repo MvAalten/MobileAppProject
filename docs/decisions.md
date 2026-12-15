@@ -78,3 +78,13 @@ Small choices made while building tickets, each with the alternative and the rea
 
 - **The coordinator fixed the last three nits directly**, instead of starting another agent round: the README test rows now list `test-release-manifest`; `test-release-manifest` now depends on `$(NODE_STAMP)` like `test-js`, so a fresh clone installs first; and a comment in `main()` explains that the plugin always comes from this repo unless `pluginPath` is given. The comment is there because tests rely on that behaviour, so changing it would break them. All three are wording or wiring changes with no change in behaviour, and `make check` passes after them.
 - **The cleanup tests run with `os.tmpdir()` pointed at a private folder** (TMPDIR, and TEMP/TMP on Windows). Before, they compared `release-manifest-*` folders in the shared temp folder, and the test writer saw one `make check` fail while other agents ran the guard at the same time. Deleting the guard's `rmSync` still makes both tests fail. The roundabout line search in the MARKER-position test was left as it is, because it works.
+
+## Android emulator and development build
+
+- **SDK without Android Studio**, in `~/Android/Sdk` (the Android Studio default, so Studio would find it later). Only the command-line tools, about 5 GB. Alternative: Android Studio, which brings an IDE the project doesn't need.
+- **System image `android-36;default;x86_64`**, the plain AOSP image without Google APIs or Play Store. It matches the app's no-Google rule, and the app needs no Play services. API 36 is the project's `targetSdk`.
+- **`--no-metrics` on every Android CLI call.** The 2026 `sdkmanager` hands off to Google's "Android CLI", which collects usage data by default. The README setup command keeps the flag in.
+- **Android package id `com.mvaalten.healthapp`** in `app.json`. `expo prebuild` otherwise invents `com.anonymous.mobileappproject`, and the id can't change once the app is installed or published. Named after the GitHub account and the Trello board. Change it in this PR if you want another id.
+- **`npm run android` is now `expo run:android`** (prebuild rewrote it, and it's correct for a development build). `ios` became `expo run:ios`, which only works on a Mac.
+- **`scripts/android.js` instead of shell scripts or editing your shell profile**: the make targets find the SDK themselves (`ANDROID_HOME`, `ANDROID_SDK_ROOT`, or the default folder per OS) and set it only for the command they run, so it works the same in fish, zsh, cmd and PowerShell.
+- **No `expo-dev-client` yet.** A plain debug build loads JavaScript from Metro through `adb reverse`, which is enough for the emulator. The dev client adds a launcher UI, and can be added when it's needed.

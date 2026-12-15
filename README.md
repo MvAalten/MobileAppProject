@@ -13,6 +13,8 @@ Needs Node, Python 3.12+ and GNU make. On Windows, install make with
 | `make setup` | `npm install` + Python venv in `.venv` with ruff and pytest |
 | `make` | Start Metro and open the app in Expo Go (USB if plugged in, else Wi-Fi) |
 | `make usb` / `make wifi` / `make tunnel` / `make web` | Pick a connection mode |
+| `make android` | Start the emulator, build + install the dev build, start Metro; see [Android emulator](#android-emulator) |
+| `make emulator` / `make avd` | Only start the emulator / only create it |
 | `make check` | Lint + typecheck + tests + deps + release-manifest: run before every commit |
 | `make lint` | ESLint for the app, ruff for `tools/` |
 | `make format` | ruff autofix + format for Python |
@@ -28,6 +30,31 @@ No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:d
 CI runs `make check` on Linux and Windows for every pull request (`.github/workflows/check.yml`).
 
 Python lives in `tools/` (reference-data build scripts) and is configured in `pyproject.toml`.
+
+## Android emulator
+
+Expo Go can't load native modules such as SQLCipher, so from the database ticket on the app runs as a
+**development build**. The emulator avoids plugging in a phone.
+
+One-time setup (about 5 GB in `~/Android/Sdk`, no Android Studio needed; Java 17–21 must be installed):
+
+1. Download the command-line tools from <https://developer.android.com/studio#command-line-tools-only>
+   and unzip them so that `~/Android/Sdk/cmdline-tools/latest/bin` exists
+   (Windows: `%LOCALAPPDATA%\Android\Sdk\cmdline-tools\latest\bin`).
+2. Install the packages. This asks you to accept the Android SDK licences. Leave `--no-metrics` in:
+   without it Google's Android CLI sends usage data.
+   ```bash
+   ~/Android/Sdk/cmdline-tools/latest/bin/android --no-metrics --sdk=$HOME/Android/Sdk sdk install \
+     platform-tools emulator platforms/android-37.0 build-tools/37.0.0 ndk/27.1.12297006 \
+     system-images/android-36/default/x86_64
+   ```
+3. `make avd` creates the emulator `fitness_api36`: a Pixel 7 on Android 16 (API 36) with the plain
+   AOSP image, so no Google apps or Play services.
+
+Then `make android` starts the emulator (if needed), builds the app, installs it and starts Metro.
+The first build takes a few minutes; after that only JavaScript changes reload, until a native
+dependency changes. `make emulator` only starts the emulator. Set `AVD=...` to use another emulator, and
+`ANDROID_HOME` if the SDK is somewhere else. Linux needs `/dev/kvm` access for a fast emulator.
 
 ## No network in release builds
 
