@@ -101,11 +101,38 @@ the app needs a development build (`make android`), not Expo Go.
 - `src/db/` holds the code. `openDatabase(key)` takes a raw 256-bit key (64 hex characters), opens the
   file with it and checks that SQLCipher is active (`PRAGMA cipher_version`) and that the file can be
   read. It throws `DatabaseOpenError` otherwise; it never falls back to an unencrypted database.
-  Only `src/db/native.ts` imports op-sqlite, so tests mock that file.
-- **The key is not secret yet.** `src/db/key-provider.ts` has a dev-only provider with a fixed, labelled
-  dev key. In release builds it throws, so Settings shows a storage error. The next ticket replaces it
-  with a random key kept in the Android Keystore.
-- Settings shows `Storage: encrypted (SQLCipher <version>)` when it works, `Storage: error - <message>` when it doesn't, and `Storage: not available on web` in the web build.
+  Only `src/db/native.ts` imports op-sqlite, expo-secure-store, expo-crypto and expo-file-system, so
+  tests mock that one file.
+- **The key lives in the Android Keystore.** On first launch `src/db/key-provider.ts` takes 32 bytes
+  from the platform CSPRNG (`expo-crypto` `getRandomBytesAsync`, Android `SecureRandom`) and stores them as
+  64 hex characters with [`expo-secure-store`](https://docs.expo.dev/versions/v58.0.0/sdk/securestore/)
+  (MIT). That encrypts the value with AES-256-GCM under a key that is generated inside, and never leaves,
+  the Android Keystore, and keeps only the ciphertext in `shared_prefs/SecureStore.xml`. Later launches read
+  it back. Debug and release builds work the same way; there is no dev key any more. No biometric or PIN
+  prompt is needed to read the key (app lock is a later ticket). The key is never logged or shown.
+  `expo-secure-store` pulls in `androidx.biometric`, whose `USE_BIOMETRIC`/`USE_FINGERPRINT` permissions are
+  removed again with `android.blockedPermissions` in `app.json`.
+- **The key is excluded from Android backup.** The `expo-secure-store` config plugin (in `app.json`, with
+  `configureAndroidBackup: true`) sets `android:fullBackupContent` and `android:dataExtractionRules` to
+  rules that only include shared preferences and exclude `SecureStore`, for cloud backup and for
+  device-to-device transfer. `android:allowBackup` is still `true`; only the SecureStore prefs are excluded,
+  and because the rules are include-only, `fitness.db` is not backed up either. The dataExtractionRules
+  ticket will tighten this (see `docs/decisions.md`, ticket 4).
+- **`fitness.db` without a key is never overwritten.** If there is no key but `fitness.db` (or its `-wal`,
+  `-shm` or `-journal` file) exists, no key is created and Settings shows
+  `Storage: key missing - the database exists, but its key is not on this device, so it can't be opened. The file was left unchanged. To start over, clear the app's storage in Android Settings (Apps → this app → Storage → Clear storage). This deletes all data.`
+  This happens with a database from the old dev key (ticket 3) or after the key was lost (for example the
+  app data was restored without the Keystore). There is no way to recover such a file: without the key it
+  cannot be read. Delete-all and import are later tickets. To start over on a device: Android Settings →
+  Apps → this app → Storage → Clear storage. On the emulator: `adb shell pm clear com.mvaalten.healthapp`.
+  Both delete all app data, including the database.
+- Settings shows `Storage: encrypted (SQLCipher <version>)` when it works, the `Storage: key missing - …` line
+  above, `Storage: error - <message>` for other failures, and `Storage: not available on web` in the web build.
+- To check on the emulator that the key is stored encrypted (the `ct` field is Base64 ciphertext, not
+  64 hex characters):
+  ```bash
+  adb shell run-as com.mvaalten.healthapp cat shared_prefs/SecureStore.xml
+  ```
 - What ships: SQLCipher (BSD-3-Clause) as C source inside the op-sqlite npm package, and OpenSSL 3
   (Apache-2.0) from the Maven package `io.github.ronickg:openssl`, which Gradle downloads at build time.
   That AAR is a prebuilt binary from one maintainer's Maven Central namespace (a fork of Google's
