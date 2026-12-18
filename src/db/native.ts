@@ -1,0 +1,81 @@
+/**
+ * Everything in `src/db` that needs a device: op-sqlite (built with SQLCipher, see the
+ * "op-sqlite" block in package.json), the Keystore-backed secure storage, the native
+ * random number generator and a file-exists check. This is the only file that imports
+ * these native modules, so Jest can replace them all with `jest.mock('@/db/native')`.
+ */
+import { ANDROID_DATABASE_PATH, IOS_LIBRARY_PATH, open } from '@op-engineering/op-sqlite';
+import { getRandomBytesAsync } from 'expo-crypto';
+import { File } from 'expo-file-system';
+import * as SecureStore from 'expo-secure-store';
+import { Platform } from 'react-native';
+
+export type Row = Record<string, unknown>;
+
+/** True on Android and iOS; `native.web.ts` exports false. */
+export const isDatabaseAvailable = true;
+
+/** The part of an op-sqlite connection the app uses. */
+export type NativeConnection = {
+  execute(sql: string, params?: (string | number | null)[]): Promise<{ rows: Row[] }>;
+  close(): void;
+};
+
+/**
+ * Open (or create) `name` in op-sqlite's default folder, which on Android is the app's
+ * private `databases/` directory. `encryptionKey` goes to SQLCipher's `sqlite3_key_v2`.
+ */
+export function openNativeConnection(name: string, encryptionKey: string): NativeConnection {
+  const db = open({ name, encryptionKey });
+  return {
+    execute: async (sql, params) => {
+      const result = await db.execute(sql, params);
+      return { rows: result.rows as Row[] };
+    },
+    close: () => db.close(),
+  };
+}
+
+/**
+ * True if `name`, or its `-wal`, `-shm` or `-journal` file, exists in op-sqlite's default folder
+ * (Android: `databases/`, iOS: `Library/`). Never creates anything.
+ */
+export function databaseFileExists(name: string): boolean {
+  const folder = Platform.OS === 'ios' ? IOS_LIBRARY_PATH : ANDROID_DATABASE_PATH;
+  if (typeof folder !== 'string' || folder === '') {
+    throw new Error('The database folder is unknown.');
+  }
+  const base = `file://${folder.endsWith('/') ? folder : `${folder}/`}`;
+  return [name, `${name}-wal`, `${name}-shm`, `${name}-journal`].some((file) => new File(base, file).exists);
+}
+
+/**
+ * expo-secure-store options for the database key. Android: the value is AES-256-GCM
+ * encrypted with a key that never leaves the Android Keystore, alias
+ * `AES/GCM/NoPadding:fitness-db:keystoreUnauthenticated`, and the ciphertext is kept in
+ * `shared_prefs/SecureStore.xml`. No user authentication (no biometric gate).
+ * iOS: a Keychain item that is only readable on this device while it is unlocked.
+ */
+const SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
+  keychainService: 'fitness-db',
+  requireAuthentication: false,
+  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
+};
+
+/** Read a secret, or null if there is none (or it can no longer be decrypted). */
+export function readSecret(name: string): Promise<string | null> {
+  return SecureStore.getItemAsync(name, SECURE_STORE_OPTIONS);
+}
+
+/** Store a secret, replacing any value under the same name. */
+export function writeSecret(name: string, value: string): Promise<void> {
+  return SecureStore.setItemAsync(name, value, SECURE_STORE_OPTIONS);
+}
+
+/**
+ * `count` bytes from the platform CSPRNG (Android: java.security.SecureRandom).
+ * The async variant never falls back to Math.random, unlike `getRandomBytes` in dev.
+ */
+export function secureRandomBytes(count: number): Promise<Uint8Array> {
+  return getRandomBytesAsync(count);
+}
