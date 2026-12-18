@@ -1,8 +1,32 @@
-# Welcome to your Expo app 👋
+# Local-only fitness app
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Weightlifting, food and running, fully offline. See [docs/concept.md](docs/concept.md).
+Planning: [HealthApp Trello board](https://trello.com/b/EFdddkhb/healthapp).
 
-## Get started
+## Development
+
+Needs Node, Python 3.12+ and GNU make. On Windows, install make with
+`winget install ezwinports.make`; the same commands then work in cmd, PowerShell and Git Bash.
+
+| Command | What it does |
+| --- | --- |
+| `make setup` | `npm install` + Python venv in `.venv` with ruff and pytest |
+| `make` | Start Metro and open the app in Expo Go (USB if plugged in, else Wi-Fi) |
+| `make usb` / `make wifi` / `make tunnel` / `make web` | Pick a connection mode |
+| `make check` | Lint + typecheck + tests: run before every commit |
+| `make lint` | ESLint for the app, ruff for `tools/` |
+| `make format` | ruff autofix + format for Python |
+| `make typecheck` | `tsc --noEmit` |
+| `make test` | pytest for `tools/` |
+| `make doctor` | `expo-doctor` |
+
+No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, etc.
+
+CI runs `make check` on Linux and Windows for every pull request (`.github/workflows/check.yml`).
+
+Python lives in `tools/` (reference-data build scripts) and is configured in `pyproject.toml`.
+
+## Expo template notes
 
 1. Install dependencies
 
