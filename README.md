@@ -1,8 +1,34 @@
-# Welcome to your Expo app 👋
+# Local-only fitness app
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Weightlifting, food and running, fully offline. See [docs/concept.md](docs/concept.md).
+Planning: [HealthApp Trello board](https://trello.com/b/EFdddkhb/healthapp).
 
-## Get started
+## Development
+
+Needs Node, Python 3.12+ and GNU make. On Windows, install make with
+`winget install ezwinports.make`; the same commands then work in cmd, PowerShell and Git Bash.
+
+| Command | What it does |
+| --- | --- |
+| `make setup` | `npm install` + Python venv in `.venv` with ruff and pytest |
+| `make` | Start Metro and open the app in Expo Go (USB if plugged in, else Wi-Fi) |
+| `make usb` / `make wifi` / `make tunnel` / `make web` | Pick a connection mode |
+| `make check` | Lint + typecheck + tests + deps: run before every commit |
+| `make lint` | ESLint for the app, ruff for `tools/` |
+| `make format` | ruff autofix + format for Python |
+| `make typecheck` | `tsc --noEmit` |
+| `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-js` (Jest for the app in `src/`) |
+| `make test-py` / `make test-deps` / `make test-js` | Run one of the three suites |
+| `make deps` | Fail if a production dependency has a non-open-source license or is banned (Google/Firebase, telemetry, `expo-updates`); see `scripts/check-deps.js` |
+| `make doctor` | `expo-doctor` |
+
+No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm test` (Jest), `npm run test:deps`, etc. `npm run check` runs lint, typecheck, Jest, the script tests and the deps guard, but not the Python tests (use `make check` for those).
+
+CI runs `make check` on Linux and Windows for every pull request (`.github/workflows/check.yml`).
+
+Python lives in `tools/` (reference-data build scripts) and is configured in `pyproject.toml`.
+
+## Expo template notes
 
 1. Install dependencies
 
@@ -25,20 +51,9 @@ In the output, you'll find options to open the app in a
 
 You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
 
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
-```
-
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
-
 ### Other setup steps
 
 - To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
 - Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
 
 ## Learn more
