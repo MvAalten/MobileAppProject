@@ -1,8 +1,132 @@
-# Welcome to your Expo app 👋
+# Local-only fitness app
 
-This is an [Expo](https://expo.dev) project created with [`create-expo-app`](https://www.npmjs.com/package/create-expo-app).
+Weightlifting, food and running, fully offline. See [docs/concept.md](docs/concept.md).
+Planning: [HealthApp Trello board](https://trello.com/b/EFdddkhb/healthapp).
 
-## Get started
+## Development
+
+Needs Node, Python 3.12+ and GNU make. On Windows, install make with
+`winget install ezwinports.make`; the same commands then work in cmd, PowerShell and Git Bash.
+
+| Command | What it does |
+| --- | --- |
+| `make setup` | `npm install` + Python venv in `.venv` with ruff and pytest |
+| `make` | Start Metro and open the app in Expo Go (USB if plugged in, else Wi-Fi) |
+| `make usb` / `make wifi` / `make tunnel` / `make web` | Pick a connection mode |
+| `make android` | Start the emulator, build + install the dev build, start Metro; see [Android emulator](#android-emulator) |
+| `make emulator` / `make avd` | Only start the emulator / only create it |
+| `make check` | Lint + typecheck + tests + deps + release-manifest + op-sqlite: run before every commit |
+| `make lint` | ESLint for the app, ruff for `tools/` |
+| `make format` | ruff autofix + format for Python |
+| `make typecheck` | `tsc --noEmit` |
+| `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-release-manifest` (`node --test` for the no-network plugin and its guard), `test-js` (Jest for the app in `src/`) |
+| `make test-py` / `make test-deps` / `make test-release-manifest` / `make test-op-sqlite` / `make test-js` | Run one of the five suites |
+| `make deps` | Fail if a production dependency has a non-open-source license or is banned (Google/Firebase, telemetry, `expo-updates`); see `scripts/check-deps.js` |
+| `make release-manifest` | Fail if release builds could get network permissions; see [No network in release builds](#no-network-in-release-builds) |
+| `make op-sqlite` | Fail unless op-sqlite is pinned and built with SQLCipher only; see [Encrypted database](#encrypted-database) |
+| `make doctor` | `expo-doctor` |
+
+No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm run check:op-sqlite`, `npm test` (Jest), `npm run test:deps`, `npm run test:release-manifest`, `npm run test:op-sqlite`, etc. `npm run check` runs lint, typecheck, Jest, the script tests, the deps guard, the release-manifest guard and the op-sqlite guard, but not the Python tests (use `make check` for those).
+
+CI runs `make check` on Linux and Windows for every pull request (`.github/workflows/check.yml`).
+
+Python lives in `tools/` (reference-data build scripts) and is configured in `pyproject.toml`.
+
+## Android emulator
+
+Expo Go can't load native modules such as SQLCipher, so from the database ticket on the app runs as a
+**development build**. The emulator avoids plugging in a phone.
+
+One-time setup (about 5 GB in `~/Android/Sdk`, no Android Studio needed; Java 17–21 must be installed):
+
+1. Download the command-line tools from <https://developer.android.com/studio#command-line-tools-only>
+   and unzip them so that `~/Android/Sdk/cmdline-tools/latest/bin` exists
+   (Windows: `%LOCALAPPDATA%\Android\Sdk\cmdline-tools\latest\bin`).
+2. Install the packages. This asks you to accept the Android SDK licences. Leave `--no-metrics` in:
+   without it Google's Android CLI sends usage data.
+   ```bash
+   ~/Android/Sdk/cmdline-tools/latest/bin/android --no-metrics --sdk=$HOME/Android/Sdk sdk install \
+     platform-tools emulator platforms/android-37.0 build-tools/37.0.0 ndk/27.1.12297006 \
+     system-images/android-36/default/x86_64
+   ```
+3. `make avd` creates the emulator `fitness_api36`: a Pixel 7 on Android 16 (API 36) with the plain
+   AOSP image, so no Google apps or Play services.
+
+Then `make android` starts the emulator (if needed), builds the app, installs it and starts Metro.
+The first build takes a few minutes; after that only JavaScript changes reload, until a native
+dependency changes. `make emulator` only starts the emulator. Set `AVD=...` to use another emulator, and
+`ANDROID_HOME` if the SDK is somewhere else. Linux needs `/dev/kvm` access for a fast emulator.
+
+## No network in release builds
+
+The app is local-only, so a release APK has no `android.permission.INTERNET`: the app process cannot
+open network sockets. This is Android only; iOS has no per-app network permission, so on iOS the guard
+is `make deps` (no networking or telemetry packages). `Linking` can still hand a URL to the browser,
+which is a separate app. Debug builds keep INTERNET, because they load the JS bundle from Metro.
+
+App code must not rely on remote URLs (images, fetch): they work in debug and fail only in release.
+
+`/android` is generated, so this is done by the config plugin
+[`plugins/with-no-internet-release.js`](plugins/with-no-internet-release.js) (registered in `app.json`).
+During `npx expo prebuild` it writes `android/app/src/release/AndroidManifest.xml`, which marks every
+network-related permission (`INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`,
+`ACCESS_LOCAL_NETWORK`, `CHANGE_NETWORK_STATE`, `CHANGE_WIFI_STATE`, `CHANGE_WIFI_MULTICAST_STATE`,
+`NEARBY_WIFI_DEVICES`) with `tools:node="remove"`. Gradle's manifest merger applies that file to the
+release variant only, and it also removes the permissions that libraries add (for example `expo-image`
+adds INTERNET and ACCESS_NETWORK_STATE). The file carries a "Generated by" marker: hand edits to it are
+overwritten. Run `npx expo prebuild --clean` after changing plugins.
+
+`make release-manifest` (part of `make check`) checks that the plugin is registered in `app.json` and
+writes a correct release manifest. It needs no Android SDK, but it does not prove the merged manifest
+of a built APK. To check a real APK once an SDK is installed:
+
+```bash
+npx expo prebuild --platform android --clean
+cd android && ./gradlew assembleRelease
+aapt dump permissions app/build/outputs/apk/release/app-release.apk
+# or: apkanalyzer manifest permissions app/build/outputs/apk/release/app-release.apk
+```
+
+Neither command may list `android.permission.INTERNET`. The same commands on
+`app-debug.apk` still list it.
+
+## Encrypted database
+
+All personal data goes into one SQLCipher-encrypted SQLite file, `fitness.db`, in the app's private
+storage (`/data/data/com.mvaalten.healthapp/databases/` on Android). It uses
+[`@op-engineering/op-sqlite`](https://github.com/OP-Engineering/op-sqlite) (MIT), built with SQLCipher
+through the `"op-sqlite": { "sqlcipher": true }` block in `package.json`. Because this is native code,
+the app needs a development build (`make android`), not Expo Go.
+
+- `src/db/` holds the code. `openDatabase(key)` takes a raw 256-bit key (64 hex characters), opens the
+  file with it and checks that SQLCipher is active (`PRAGMA cipher_version`) and that the file can be
+  read. It throws `DatabaseOpenError` otherwise; it never falls back to an unencrypted database.
+  Only `src/db/native.ts` imports op-sqlite, so tests mock that file.
+- **The key is not secret yet.** `src/db/key-provider.ts` has a dev-only provider with a fixed, labelled
+  dev key. In release builds it throws, so Settings shows a storage error. The next ticket replaces it
+  with a random key kept in the Android Keystore.
+- Settings shows `Storage: encrypted (SQLCipher <version>)` when it works, `Storage: error - <message>` when it doesn't, and `Storage: not available on web` in the web build.
+- What ships: SQLCipher (BSD-3-Clause) as C source inside the op-sqlite npm package, and OpenSSL 3
+  (Apache-2.0) from the Maven package `io.github.ronickg:openssl`, which Gradle downloads at build time.
+  That AAR is a prebuilt binary from one maintainer's Maven Central namespace (a fork of Google's
+  ndkports), not an official OpenSSL build. Its version is fixed only through the pinned op-sqlite
+  version, and no checksum is verified yet. `make deps` only checks npm packages, so it does not see
+  OpenSSL; see `docs/decisions.md`. Nothing is downloaded at runtime.
+- `make op-sqlite` (part of `make check`) fails unless the `op-sqlite` block is exactly
+  `{ "sqlcipher": true }` and op-sqlite is pinned to one exact version in both `package.json` and
+  `package-lock.json`. Without the block the app would silently build plain SQLite, and other keys
+  (`libsql`, `turso`) switch on prebuilt, network-capable binaries that ship inside the package.
+- A `fitness.db` that is not encrypted with the expected key (for example a plaintext file) is
+  rejected with an error. It is not migrated or deleted.
+- iOS is not built or checked yet: there SQLCipher uses the `OpenSSL-Universal` CocoaPod.
+- To check on the emulator that the file is encrypted (its first bytes must not be `SQLite format 3`):
+  ```bash
+  adb exec-out run-as com.mvaalten.healthapp cat databases/fitness.db | head -c 16 | xxd
+  ```
+- The op-sqlite version is pinned. After changing it or the `op-sqlite` block, rebuild with
+  `npx expo prebuild --clean` / `make android`.
+
+## Expo template notes
 
 1. Install dependencies
 
@@ -25,20 +149,9 @@ In the output, you'll find options to open the app in a
 
 You can start developing by editing the files inside the **src/app** directory. This project uses [file-based routing](https://docs.expo.dev/router/introduction).
 
-## Get a fresh project
-
-When you're ready, run:
-
-```bash
-npm run reset-project
-```
-
-This command will move the starter code to the **example** directory and create a blank **src/app** directory where you can start developing.
-
 ### Other setup steps
 
 - To set up ESLint for linting, run `npx expo lint`, or follow our guide on ["Using ESLint and Prettier"](https://docs.expo.dev/guides/using-eslint/)
-- If you'd like to set up unit testing, follow our guide on ["Unit Testing with Jest"](https://docs.expo.dev/develop/unit-testing/)
 - Learn more about the TypeScript setup in this template in our guide on ["Using TypeScript"](https://docs.expo.dev/guides/typescript/)
 
 ## Learn more
