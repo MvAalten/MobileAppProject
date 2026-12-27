@@ -44,10 +44,12 @@
     "dev:wifi": "node scripts/dev.js wifi",
     "dev:tunnel": "node scripts/dev.js tunnel",
     "typecheck": "tsc --noEmit",
-    "check": "expo lint && tsc --noEmit && jest && node --test scripts/check-deps.test.js && node scripts/check-deps.js",
+    "check": "expo lint && tsc --noEmit && jest && node --test scripts/check-deps.test.js && node --test plugins/with-no-internet-release.test.js scripts/check-release-manifest.test.js && node scripts/check-deps.js && node scripts/check-release-manifest.js",
+    "check:release-manifest": "node scripts/check-release-manifest.js",
     "check:deps": "node scripts/check-deps.js",
     "test": "jest",
-    "test:deps": "node --test scripts/check-deps.test.js"
+    "test:deps": "node --test scripts/check-deps.test.js",
+    "test:release-manifest": "node --test plugins/with-no-internet-release.test.js scripts/check-release-manifest.test.js"
   },
   "private": true,
   "jest": {

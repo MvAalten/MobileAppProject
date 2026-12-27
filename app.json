@@ -34,7 +34,8 @@
         }
       ],
       "expo-image",
-      "expo-status-bar"
+      "expo-status-bar",
+      "./plugins/with-no-internet-release.js"
     ],
     "experiments": {
       "typedRoutes": true,
