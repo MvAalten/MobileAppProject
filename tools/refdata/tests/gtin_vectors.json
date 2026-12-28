@@ -1,0 +1,595 @@
+{
+  "description": "Shared barcode test vectors, run by tools/refdata/tests/test_gtin.py (pytest) and src/__tests__/barcode-gtin.test.ts (Jest). Change rules in both gtin.py and gtin.ts and add the case here, never in one suite only. kind: product = looked up / saved as gtin14; restricted = in-store, weighed or priced code (RCN), never a product id; invalid = not a GTIN (gtin14 null). upcE: true = the scanner reported UPC-E.",
+  "normalise": [
+    {
+      "note": "EAN-13",
+      "input": "4006381333931",
+      "kind": "product",
+      "gtin14": "04006381333931"
+    },
+    {
+      "note": "EAN-13, Dutch prefix 87",
+      "input": "8710400280781",
+      "kind": "product",
+      "gtin14": "08710400280781"
+    },
+    {
+      "note": "EAN-13 whose check digit is 0",
+      "input": "8712345678920",
+      "kind": "product",
+      "gtin14": "08712345678920"
+    },
+    {
+      "note": "EAN-8",
+      "input": "96385074",
+      "kind": "product",
+      "gtin14": "00000096385074"
+    },
+    {
+      "note": "UPC-A",
+      "input": "036000291452",
+      "kind": "product",
+      "gtin14": "00036000291452"
+    },
+    {
+      "note": "GTIN-14 with indicator digit 1",
+      "input": "10614141000415",
+      "kind": "product",
+      "gtin14": "10614141000415"
+    },
+    {
+      "note": "GTIN-14 form of an EAN-13",
+      "input": "04006381333931",
+      "kind": "product",
+      "gtin14": "04006381333931"
+    },
+    {
+      "note": "EAN-13 with a leading zero (same item as UPC-A 036000291452)",
+      "input": "0036000291452",
+      "kind": "product",
+      "gtin14": "00036000291452"
+    },
+    {
+      "note": "GTIN-14 form of a UPC-A",
+      "input": "00036000291452",
+      "kind": "product",
+      "gtin14": "00036000291452"
+    },
+    {
+      "note": "GTIN-14 form of an EAN-8",
+      "input": "00000096385074",
+      "kind": "product",
+      "gtin14": "00000096385074"
+    },
+    {
+      "note": "ASCII spaces and newline around the code",
+      "input": "  4006381333931\n",
+      "kind": "product",
+      "gtin14": "04006381333931"
+    },
+    {
+      "note": "tab and CRLF around the code",
+      "input": "\t4006381333931\r\n",
+      "kind": "product",
+      "gtin14": "04006381333931"
+    },
+    {
+      "note": "space inside the code",
+      "input": "4006381 333931",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "no-break space before the code (only ASCII whitespace is stripped)",
+      "input": "\u00a04006381333931",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "byte-order mark before the code",
+      "input": "\ufeff4006381333931",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "whitespace only",
+      "input": "   ",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "empty",
+      "input": "",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "1 digit",
+      "input": "4",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "5 digits is no GTIN length (valid check digit)",
+      "input": "40068",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "6 digits is no GTIN length (valid check digit)",
+      "input": "400633",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "7 digits is no GTIN length (valid check digit)",
+      "input": "4006381",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "9 digits is no GTIN length (valid check digit)",
+      "input": "400638131",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "10 digits is no GTIN length (valid check digit)",
+      "input": "4006381330",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "11 digits is no GTIN length (valid check digit)",
+      "input": "40063813339",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "15 digits is no GTIN length (valid check digit)",
+      "input": "400638133393148",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "16 digits is no GTIN length (valid check digit)",
+      "input": "4006381333931400",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "letter as check digit",
+      "input": "400638133393X",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "hyphen inside the code",
+      "input": "400638-1333931",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "plus sign before the code",
+      "input": "+4006381333931",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "Arabic-Indic digits (str.isdigit() accepts them)",
+      "input": "\u0664\u0660\u0660\u0666\u0663\u0668\u0661\u0663\u0663\u0663\u0669\u0663\u0661",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "fullwidth digits",
+      "input": "\uff14\uff10\uff10\uff16\uff13\uff18\uff11\uff13\uff13\uff13\uff19\uff13\uff11",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "all zeros, 8 digits (check digit 0 is valid, but no GTIN is all zeros)",
+      "input": "00000000",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "all zeros, 12 digits",
+      "input": "000000000000",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "all zeros, 13 digits",
+      "input": "0000000000000",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "all zeros, 14 digits",
+      "input": "00000000000000",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "EAN-13, wrong check digit",
+      "input": "4006381333932",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "EAN-13, two adjacent digits swapped",
+      "input": "4006381339331",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "EAN-8, wrong check digit",
+      "input": "96385075",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "UPC-A, wrong check digit",
+      "input": "036000291453",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "GTIN-14, wrong check digit",
+      "input": "10614141000416",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "EAN-13 prefix 20: weighed/priced in-store item",
+      "input": "2012345678903",
+      "kind": "restricted",
+      "gtin14": "02012345678903"
+    },
+    {
+      "note": "EAN-13 prefix 21: weighed/priced in-store item",
+      "input": "2112345678900",
+      "kind": "restricted",
+      "gtin14": "02112345678900"
+    },
+    {
+      "note": "EAN-13 prefix 22: weighed/priced in-store item",
+      "input": "2212345678907",
+      "kind": "restricted",
+      "gtin14": "02212345678907"
+    },
+    {
+      "note": "EAN-13 prefix 23: weighed/priced in-store item",
+      "input": "2312345678904",
+      "kind": "restricted",
+      "gtin14": "02312345678904"
+    },
+    {
+      "note": "EAN-13 prefix 24: weighed/priced in-store item",
+      "input": "2412345678901",
+      "kind": "restricted",
+      "gtin14": "02412345678901"
+    },
+    {
+      "note": "EAN-13 prefix 25: weighed/priced in-store item",
+      "input": "2512345678908",
+      "kind": "restricted",
+      "gtin14": "02512345678908"
+    },
+    {
+      "note": "EAN-13 prefix 26: weighed/priced in-store item",
+      "input": "2612345678905",
+      "kind": "restricted",
+      "gtin14": "02612345678905"
+    },
+    {
+      "note": "EAN-13 prefix 27: weighed/priced in-store item",
+      "input": "2712345678902",
+      "kind": "restricted",
+      "gtin14": "02712345678902"
+    },
+    {
+      "note": "EAN-13 prefix 28: weighed/priced in-store item",
+      "input": "2812345678909",
+      "kind": "restricted",
+      "gtin14": "02812345678909"
+    },
+    {
+      "note": "EAN-13 prefix 29: weighed/priced in-store item",
+      "input": "2912345678906",
+      "kind": "restricted",
+      "gtin14": "02912345678906"
+    },
+    {
+      "note": "EAN-13 prefix 02: restricted (= UPC-A number system 2)",
+      "input": "0212345678909",
+      "kind": "restricted",
+      "gtin14": "00212345678909"
+    },
+    {
+      "note": "EAN-13 prefix 04: restricted within a company (= UPC-A number system 4)",
+      "input": "0412345678903",
+      "kind": "restricted",
+      "gtin14": "00412345678903"
+    },
+    {
+      "note": "UPC-A number system 2: weighed/priced item",
+      "input": "212345678909",
+      "kind": "restricted",
+      "gtin14": "00212345678909"
+    },
+    {
+      "note": "UPC-A number system 4: in-store item",
+      "input": "412345678903",
+      "kind": "restricted",
+      "gtin14": "00412345678903"
+    },
+    {
+      "note": "EAN-8 prefix 0: RCN-8",
+      "input": "01234565",
+      "kind": "restricted",
+      "gtin14": "00000001234565"
+    },
+    {
+      "note": "EAN-8 prefix 2: RCN-8",
+      "input": "21234569",
+      "kind": "restricted",
+      "gtin14": "00000021234569"
+    },
+    {
+      "note": "GTIN-14 form of a weighed EAN-13",
+      "input": "02512345678908",
+      "kind": "restricted",
+      "gtin14": "02512345678908"
+    },
+    {
+      "note": "weighed EAN-13 with a wrong check digit is invalid, not restricted",
+      "input": "2012345678904",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "EAN-13 prefix 01: normal product",
+      "input": "0112345678902",
+      "kind": "product",
+      "gtin14": "00112345678902"
+    },
+    {
+      "note": "EAN-13 prefix 03: normal product",
+      "input": "0312345678906",
+      "kind": "product",
+      "gtin14": "00312345678906"
+    },
+    {
+      "note": "EAN-13 prefix 05: normal product",
+      "input": "0512345678900",
+      "kind": "product",
+      "gtin14": "00512345678900"
+    },
+    {
+      "note": "EAN-13 prefix 19: normal product",
+      "input": "1912345678907",
+      "kind": "product",
+      "gtin14": "01912345678907"
+    },
+    {
+      "note": "EAN-13 prefix 30: normal product",
+      "input": "3012345678902",
+      "kind": "product",
+      "gtin14": "03012345678902"
+    },
+    {
+      "note": "UPC-A number system 1: normal product",
+      "input": "112345678902",
+      "kind": "product",
+      "gtin14": "00112345678902"
+    },
+    {
+      "note": "UPC-A number system 3: normal product",
+      "input": "312345678906",
+      "kind": "product",
+      "gtin14": "00312345678906"
+    },
+    {
+      "note": "EAN-8 prefix 1: normal product",
+      "input": "12345670",
+      "kind": "product",
+      "gtin14": "00000012345670"
+    },
+    {
+      "note": "EAN-8 prefix 3: normal product",
+      "input": "31234566",
+      "kind": "product",
+      "gtin14": "00000031234566"
+    },
+    {
+      "note": "GTIN-14 indicator 1 + prefix 20 is a case of products, not a weighed item",
+      "input": "12012345678900",
+      "kind": "product",
+      "gtin14": "12012345678900"
+    },
+    {
+      "note": "UPC-E, last digit 0-2 rule",
+      "input": "04252614",
+      "upcE": true,
+      "kind": "product",
+      "gtin14": "00042100005264"
+    },
+    {
+      "note": "UPC-E with whitespace",
+      "input": " 04252614\n",
+      "upcE": true,
+      "kind": "product",
+      "gtin14": "00042100005264"
+    },
+    {
+      "note": "UPC-E digits without the UPC-E flag read as EAN-8 with a wrong check digit",
+      "input": "04252614",
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "UPC-E, last digit 3 rule",
+      "input": "01234531",
+      "upcE": true,
+      "kind": "product",
+      "gtin14": "00012300000451"
+    },
+    {
+      "note": "UPC-E, last digit 4 rule",
+      "input": "01234543",
+      "upcE": true,
+      "kind": "product",
+      "gtin14": "00012340000053"
+    },
+    {
+      "note": "UPC-E, last digit 5-9 rule",
+      "input": "01234572",
+      "upcE": true,
+      "kind": "product",
+      "gtin14": "00012345000072"
+    },
+    {
+      "note": "UPC-E number system 1",
+      "input": "12345601",
+      "upcE": true,
+      "kind": "product",
+      "gtin14": "00123000004561"
+    },
+    {
+      "note": "UPC-E, wrong check digit",
+      "input": "04252615",
+      "upcE": true,
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "UPC-E number system 2 does not exist",
+      "input": "24252614",
+      "upcE": true,
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "UPC-E 6-digit form (no number system, no check digit) is not accepted",
+      "input": "425261",
+      "upcE": true,
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "UPC-A given with the UPC-E flag",
+      "input": "042100005264",
+      "upcE": true,
+      "kind": "invalid",
+      "gtin14": null
+    },
+    {
+      "note": "UPC-E with a letter",
+      "input": "0425261X",
+      "upcE": true,
+      "kind": "invalid",
+      "gtin14": null
+    }
+  ],
+  "upcE": [
+    {
+      "note": "last digit 0-2",
+      "input": "04252614",
+      "upcA": "042100005264"
+    },
+    {
+      "note": "last digit 3",
+      "input": "01234531",
+      "upcA": "012300000451"
+    },
+    {
+      "note": "last digit 4",
+      "input": "01234543",
+      "upcA": "012340000053"
+    },
+    {
+      "note": "last digit 5-9",
+      "input": "01234572",
+      "upcA": "012345000072"
+    },
+    {
+      "note": "number system 1",
+      "input": "12345601",
+      "upcA": "123000004561"
+    },
+    {
+      "note": "ASCII whitespace around",
+      "input": "\t04252614 ",
+      "upcA": "042100005264"
+    },
+    {
+      "note": "wrong check digit",
+      "input": "04252615",
+      "upcA": null
+    },
+    {
+      "note": "number system 2",
+      "input": "24252614",
+      "upcA": null
+    },
+    {
+      "note": "7 digits",
+      "input": "0425261",
+      "upcA": null
+    },
+    {
+      "note": "non-digit",
+      "input": "0425261X",
+      "upcA": null
+    },
+    {
+      "note": "empty",
+      "input": "",
+      "upcA": null
+    }
+  ],
+  "checkDigit": [
+    {
+      "digits": "4006381333931",
+      "valid": true
+    },
+    {
+      "digits": "96385074",
+      "valid": true
+    },
+    {
+      "digits": "036000291452",
+      "valid": true
+    },
+    {
+      "digits": "10614141000415",
+      "valid": true
+    },
+    {
+      "digits": "00000000",
+      "valid": true
+    },
+    {
+      "digits": "4006381333932",
+      "valid": false
+    },
+    {
+      "digits": "",
+      "valid": false
+    },
+    {
+      "digits": "7",
+      "valid": false
+    },
+    {
+      "digits": "40063813339X1",
+      "valid": false
+    },
+    {
+      "digits": " 4006381333931",
+      "valid": false
+    }
+  ]
+}

@@ -279,6 +279,22 @@ adb -e emu finger touch 1                                   # repeat until "Fing
 
 In the app's fingerprint prompt, `adb -e emu finger touch 1` is the finger. To start over after a
 forgotten PIN on the emulator: `adb shell pm clear com.mvaalten.healthapp` (deletes all app data).
+## Barcodes (GTIN-14)
+
+Barcodes are stored and looked up as 14-digit GTINs. The same rules exist twice: `src/barcode/gtin.ts`
+for the scanner and `tools/refdata/gtin.py` for the reference-data build. Both test suites run the
+shared vectors in `tools/refdata/tests/gtin_vectors.json`, so `make check` fails if they drift.
+Change a rule in both files and add a vector.
+
+- EAN-8, UPC-A, EAN-13 and GTIN-14 (ASCII digits, valid GS1 check digit) are left-padded to 14 digits.
+  Only ASCII whitespace around the code is stripped; anything else is invalid.
+- In-store, weighed or priced codes (GS1 prefix 02, 04 or 20–29, which includes UPC-A starting 2 or 4,
+  and EAN-8 starting 0 or 2) are classified `restricted` and are never saved as a product barcode.
+- UPC-E is expanded to UPC-A only when the scanner reports UPC-E (`{ upcE: true }` / `upc_e=True`);
+  otherwise 8 digits are EAN-8.
+
+`classifyBarcode` returns `product`, `restricted` or `invalid`; `normaliseGtin14` returns the GTIN-14
+for products only. Reasons are in [docs/decisions.md](docs/decisions.md#ticket-gtin-14-normalisation).
 
 ## Expo template notes
 
