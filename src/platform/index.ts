@@ -2,7 +2,7 @@
  * The platform interface: the only way feature code reaches device capabilities. Import
  * from `@/platform`, never from expo-secure-store, expo-file-system, expo-crypto,
  * expo-location, expo-camera, expo-local-authentication or op-sqlite directly (ESLint
- * `no-restricted-imports` enforces this outside `src/platform/` and `src/db/native*.ts`).
+ * `no-restricted-imports` enforces this outside `src/platform/` and `src/db/native.ts` and `native.web.ts`).
  *
  * Each capability has an interface file (`secret-store.ts`, `files.ts`, `biometrics.ts`,
  * `location.ts`, `camera.ts`), an Android implementation (`*.device.ts`) and a web

@@ -9,7 +9,7 @@ jest.mock("expo-secure-store", () => ({
   deleteItemAsync: jest.fn(),
 }));
 
-// Only src/platform/ and src/db/native*.ts may import device modules (ESLint).
+// Only src/platform/ and src/db/native.ts and native.web.ts may import device modules (ESLint).
 const SecureStore = jest.requireMock<{
   getItemAsync: jest.Mock;
   setItemAsync: jest.Mock;

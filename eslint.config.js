@@ -18,6 +18,12 @@ const DEVICE_MODULES = [
   '@op-engineering/op-sqlite',
 ];
 
+/** The same list as one esquery regex (`\x2F` is `/`, which esquery regexes cannot contain). */
+const DEVICE_MODULE_REGEX = `/^(${DEVICE_MODULES.map((m) => m.replace('/', '\\x2F')).join('|')})(\\x2F|$)/`;
+
+const MESSAGE =
+  'Use the platform interface (@/platform) instead. Only src/platform/ and src/db/native.ts and native.web.ts may import device modules.';
+
 const PLATFORM_BOUNDARY = ['src/platform/**', 'src/db/native.ts', 'src/db/native.web.ts'];
 
 module.exports = defineConfig([
@@ -35,10 +41,21 @@ module.exports = defineConfig([
           patterns: [
             {
               group: DEVICE_MODULES.flatMap((name) => [name, `${name}/*`]),
-              message:
-                'Use the platform interface (@/platform) instead. Only src/platform/ and src/db/native*.ts may import device modules.',
+              message: MESSAGE,
             },
           ],
+        },
+      ],
+      // require('expo-camera') and import('expo-location') are not import declarations.
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: `CallExpression[callee.name='require'][arguments.0.value=${DEVICE_MODULE_REGEX}]`,
+          message: MESSAGE,
+        },
+        {
+          selector: `ImportExpression[source.value=${DEVICE_MODULE_REGEX}]`,
+          message: MESSAGE,
         },
       ],
     },

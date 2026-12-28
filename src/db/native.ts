@@ -10,7 +10,7 @@ import { getRandomBytesAsync } from 'expo-crypto';
 import { File } from 'expo-file-system';
 import { Platform } from 'react-native';
 
-import { createSecretStore } from '@/platform';
+import { createSecretStore } from '@/platform/secret-store.device';
 
 export type Row = Record<string, unknown>;
 

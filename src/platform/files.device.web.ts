@@ -2,8 +2,6 @@
 import { unavailable } from './common';
 import type { FileStore } from './files';
 
-export const TEMP_FOLDER = 'tmp';
-
 export const files: FileStore = {
   support: 'unavailable',
   exists: unavailable('files', 'exists'),

@@ -1,6 +1,6 @@
 /**
  * Tests for the no-restricted-imports guard in eslint.config.js: device modules may only be
- * imported in src/platform/ and src/db/native*.ts. Runs the project's real ESLint config on
+ * imported in src/platform/ and src/db/native.ts and native.web.ts. Runs the project's real ESLint config on
  * small snippets with the built-in runner:
  *   node --test scripts/platform-import-guard.test.js   (or: make test-platform-guard)
  * No network. Not run by Jest: ESLint loads its config with a dynamic import, which Jest's
@@ -27,9 +27,11 @@ const MODULES = [
 
 const IMPORT_FILE = "import { File } from 'expo-file-system';\nexport { File };\n";
 
+const GUARD_RULES = new Set(['no-restricted-imports', 'no-restricted-syntax']);
+
 async function restrictedImports(code, file) {
   const [result] = await eslint.lintText(code, { filePath: path.join(ROOT, file) });
-  return result.messages.filter((m) => m.ruleId === 'no-restricted-imports');
+  return result.messages.filter((m) => GUARD_RULES.has(m.ruleId));
 }
 
 describe('device modules are forbidden outside the platform boundary', () => {
@@ -68,6 +70,57 @@ describe('device modules are forbidden outside the platform boundary', () => {
     test(`also catches: ${line}`, async () => {
       const code = `${line}\nexport const x = 1;\n`;
       assert.equal((await restrictedImports(code, 'src/app/x.tsx')).length, 1);
+    });
+  }
+});
+
+describe('require() and import() of device modules are forbidden too', () => {
+  for (const name of MODULES) {
+    test(`require('${name}')`, async () => {
+      const messages = await restrictedImports(
+        `// eslint-disable-next-line @typescript-eslint/no-require-imports\nexport const m = require('${name}');\n`,
+        'src/app/x.tsx',
+      );
+      assert.equal(messages.length, 1);
+      assert.equal(messages[0].ruleId, 'no-restricted-syntax');
+      assert.match(messages[0].message, /@\/platform/);
+    });
+
+    test(`import('${name}')`, async () => {
+      const messages = await restrictedImports(
+        `export const load = () => import('${name}');\n`,
+        'src/app/x.tsx',
+      );
+      assert.equal(messages.length, 1);
+      assert.equal(messages[0].ruleId, 'no-restricted-syntax');
+    });
+  }
+
+  for (const code of [
+    "// eslint-disable-next-line @typescript-eslint/no-require-imports\nexport const m = require('expo-file-system/legacy');\n",
+    "export const load = () => import('@op-engineering/op-sqlite/src/x');\n",
+  ]) {
+    test(`subpath: ${code.split('\n').at(-2)}`, async () => {
+      assert.equal((await restrictedImports(code, 'src/hooks/x.ts')).length, 1);
+    });
+  }
+
+  for (const code of [
+    "export const load = () => import('expo-camera-like');\n",
+    "export const load = () => import('expo-image');\n",
+    "// eslint-disable-next-line @typescript-eslint/no-require-imports\nexport const m = require('@/platform');\n",
+    "export const m = jest.requireMock('expo-secure-store');\n",
+  ]) {
+    test(`allows: ${code.split('\n').at(-2)}`, async () => {
+      assert.equal((await restrictedImports(code, 'src/__tests__/x.test.ts')).length, 0);
+    });
+  }
+
+  for (const file of ['src/platform/camera.device.ts', 'src/db/native.ts', 'src/db/native.web.ts']) {
+    test(`allowed in ${file}`, async () => {
+      const code =
+        "// eslint-disable-next-line @typescript-eslint/no-require-imports\nexport const a = require('expo-camera');\nexport const b = () => import('expo-location');\n";
+      assert.equal((await restrictedImports(code, file)).length, 0);
     });
   }
 });

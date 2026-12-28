@@ -326,7 +326,8 @@ scanner tickets fill in the implementations.
 ### Keystore refactor
 
 - `src/db/native.ts` no longer imports `expo-secure-store`: `readSecret`/`writeSecret` call
-  `createSecretStore({ service: 'fitness-db' })` from `@/platform`. Same function names, same options,
+  `createSecretStore({ service: 'fitness-db' })` from `@/platform/secret-store.device` (review round 1: not the
+  `@/platform` index, so the db boundary does not load every device module). Same function names, same options,
   same item name, so the Keystore alias (`AES/GCM/NoPadding:fitness-db:keystoreUnauthenticated`) and
   `SecureStore.xml` entry are unchanged and existing installs keep their key. The existing
   `db-native.test.ts` checks of the SecureStore call options pass unchanged.
@@ -347,8 +348,16 @@ scanner tickets fill in the implementations.
   of `make check`) runs it on `src/`. `import type` is also caught, on purpose.
 - Tests are not exempt: `db-native.test.ts` now gets its mocks with `jest.requireMock(...)` instead of
   importing the modules. Alternative: exempt `src/__tests__/`. Rejected: then a test could hide a real
-  import path, and `requireMock` is the same thing with one line more. `require()` is already blocked by
-  `@typescript-eslint/no-require-imports`.
+  import path, and `requireMock` is the same thing with one line more.
+- **`require()` and `import()` are caught too (review round 1)**: `no-restricted-syntax` with two esquery
+  selectors (`CallExpression[callee.name='require']` and `ImportExpression`) whose module literal matches
+  the same list, with the same allowed files. `no-restricted-imports` only sees import/export declarations,
+  and `@typescript-eslint/no-require-imports` can be disabled per line (the tests do that). The regex
+  spells `/` as `\x2F`, because an esquery regex cannot contain a slash. A computed name
+  (`require(name)`) is not caught; that would be deliberate evasion, left to review.
+- **Merge order (review round 1): this ticket merges first.** The other branches developed in parallel must,
+  when they rebase on it, move any device-module import in their tests to `jest.requireMock(...)` (and
+  any device import in feature code behind `src/platform/`), or `make lint` fails.
 - `scripts/platform-import-guard.test.js` (`make test-platform-guard`, in `make test`/`make check` and
   `npm run check`) runs the real config on snippets: every module is forbidden in `src/app`, `src/db`,
   `src/__tests__` and look-alike folders, subpaths and type imports are caught, the boundary files are
@@ -390,9 +399,10 @@ Criteria: open source, no Google Play services, no network. Each later ticket de
   11 bad paths are rejected for all six path methods before any `File` is constructed; temp files in
   `cache/tmp` with their extension and unique names, single and bulk delete (private files kept), bad
   extensions; the web stub rejects all eight methods.
+- `scripts/platform-import-guard.test.js` (47 tests): import declarations, `require()` and `import()` of
+  every module, subpaths, look-alike names and `jest.requireMock` allowed, boundary files allowed.
 - `platform-capabilities.test.ts`: biometrics, location and camera report `not-implemented`, every method
   returns a promise rejected with `NotImplementedError` naming capability and method; the web stubs reject
   with `PlatformUnavailableError`; device and web files export the same names and methods (all five
   capabilities); `@/platform` exports the device implementations.
-- Existing tests: unchanged and green, except the two `import` lines in `db-native.test.ts` that became
-  `jest.requireMock`.
+- Existing tests: unchanged and green; in `db-native.test.ts` two imports replaced by `jest.requireMock`.

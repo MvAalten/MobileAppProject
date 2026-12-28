@@ -12,7 +12,7 @@ import {
   writeSecret,
 } from "@/db/native";
 
-// Only src/platform/ and src/db/native*.ts may import device modules (ESLint
+// Only src/platform/ and src/db/native.ts and native.web.ts may import device modules (ESLint
 // no-restricted-imports), so the mocks are fetched with jest.requireMock.
 const { getRandomBytesAsync } = jest.requireMock<{
   getRandomBytesAsync: jest.Mock;

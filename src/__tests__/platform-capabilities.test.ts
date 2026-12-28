@@ -95,7 +95,9 @@ describe("device and web implementations export the same names", () => {
     ["location", locationDevice, locationWeb],
     ["camera", cameraDevice, cameraWeb],
   ])("%s", (_name, device, web) => {
-    expect(Object.keys(web).sort()).toEqual(Object.keys(device).sort());
+    // TEMP_FOLDER is an Android detail (the cache subfolder), not part of the interface.
+    const names = (m: object) => Object.keys(m).filter((k) => k !== "TEMP_FOLDER").sort();
+    expect(names(web)).toEqual(names(device));
   });
 
   it("files has the same methods on device and web", () => {

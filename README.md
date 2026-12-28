@@ -98,13 +98,13 @@ device goes through `src/platform/` (import from `@/platform`), so the planned i
 replace that layer. Each capability has an interface file, an Android implementation
 (`*.device.ts`) and a web implementation (`*.device.web.ts`, which Metro uses for the web bundle):
 
-| Capability | Interface | Android today | Planned library (a plan, not a decision) |
+| Capability | Interface | Android today | Library |
 | --- | --- | --- | --- |
-| Secret storage | `secret-store.ts` | `expo-secure-store` (Android Keystore); holds the database key | (in use since ticket 4) |
-| Files: private storage, temp files | `files.ts` | `expo-file-system`: `Paths.document`, temp files in `Paths.cache/tmp/` | (in use) |
-| Biometrics / app lock | `biometrics.ts` | not implemented yet | `expo-local-authentication` (AndroidX BiometricPrompt) |
-| GPS | `location.ts` | not implemented yet | local Expo module on `android.location.LocationManager` (not `expo-location`, which uses Play services) |
-| Camera / barcode | `camera.ts` | not implemented yet | local Expo module on CameraX + `zxing-cpp` (not ML Kit) |
+| Secret storage | `secret-store.ts` | `expo-secure-store` (Android Keystore); holds the database key | `expo-secure-store` (in use since ticket 4) |
+| Files: private storage, temp files | `files.ts` | `expo-file-system`: `Paths.document`, temp files in `Paths.cache/tmp/` | `expo-file-system` (in use) |
+| Biometrics / app lock | `biometrics.ts` | not implemented yet | Plan: `expo-local-authentication` (AndroidX BiometricPrompt) |
+| GPS | `location.ts` | not implemented yet | Plan: local Expo module on `android.location.LocationManager` (not `expo-location`, which uses Play services) |
+| Camera / barcode | `camera.ts` | not implemented yet | Plan: local Expo module on CameraX + `zxing-cpp` (not ML Kit) |
 
 - Every capability object has `support`: `available`, `not-implemented` (methods reject with
   `NotImplementedError`) or `unavailable` (web; methods reject with `PlatformUnavailableError`).
@@ -112,7 +112,8 @@ replace that layer. Each capability has an interface file, an Android implementa
   rejected with `InvalidPathError`.
 - **Guard:** ESLint (`no-restricted-imports`, in `eslint.config.js`, run by `make lint`/`make check`)
   fails on any import of `expo-secure-store`, `expo-file-system`, `expo-crypto`, `expo-location`,
-  `expo-camera`, `expo-local-authentication` or `@op-engineering/op-sqlite` (or a subpath) outside
+  `expo-camera`, `expo-local-authentication` or `@op-engineering/op-sqlite` (or a subpath), and
+  `no-restricted-syntax` on a `require(...)` or `import(...)` of one, outside
   `src/platform/`, `src/db/native.ts` and `src/db/native.web.ts`. Tests get mocked modules with
   `jest.requireMock(...)`. `make test-platform-guard` tests the rule itself.
 - No new dependencies: the biometrics, GPS and camera tickets add their libraries. See
