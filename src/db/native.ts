@@ -1,14 +1,16 @@
 /**
  * Everything in `src/db` that needs a device: op-sqlite (built with SQLCipher, see the
- * "op-sqlite" block in package.json), the Keystore-backed secure storage, the native
- * random number generator and a file-exists check. This is the only file that imports
- * these native modules, so Jest can replace them all with `jest.mock('@/db/native')`.
+ * "op-sqlite" block in package.json), the Keystore-backed secret store (through the
+ * platform interface, `@/platform`), the native random number generator and a file-exists
+ * check. The rest of `src/db` reaches the device only through this file, so Jest can
+ * replace it all with `jest.mock('@/db/native')`.
  */
 import { ANDROID_DATABASE_PATH, IOS_LIBRARY_PATH, open } from '@op-engineering/op-sqlite';
 import { getRandomBytesAsync } from 'expo-crypto';
 import { File } from 'expo-file-system';
-import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
+
+import { createSecretStore } from '@/platform';
 
 export type Row = Record<string, unknown>;
 
@@ -70,26 +72,23 @@ export function databaseFileExists(name: string): boolean {
 }
 
 /**
- * expo-secure-store options for the database key. Android: the value is AES-256-GCM
- * encrypted with a key that never leaves the Android Keystore, alias
- * `AES/GCM/NoPadding:fitness-db:keystoreUnauthenticated`, and the ciphertext is kept in
- * `shared_prefs/SecureStore.xml`. No user authentication (no biometric gate).
- * iOS: a Keychain item that is only readable on this device while it is unlocked.
+ * The secret store for the database key (`src/platform/secret-store.device.ts`), service
+ * `fitness-db`. Android: the value is AES-256-GCM encrypted with a key that never leaves
+ * the Android Keystore, alias `AES/GCM/NoPadding:fitness-db:keystoreUnauthenticated`, and
+ * the ciphertext is kept in `shared_prefs/SecureStore.xml`. No user authentication (no
+ * biometric gate). iOS: a Keychain item that is only readable on this device while it is
+ * unlocked. Changing the service name would make the existing key unreadable.
  */
-const SECURE_STORE_OPTIONS: SecureStore.SecureStoreOptions = {
-  keychainService: 'fitness-db',
-  requireAuthentication: false,
-  keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY,
-};
+const databaseSecrets = createSecretStore({ service: 'fitness-db' });
 
 /** Read a secret, or null if there is none (or it can no longer be decrypted). */
 export function readSecret(name: string): Promise<string | null> {
-  return SecureStore.getItemAsync(name, SECURE_STORE_OPTIONS);
+  return databaseSecrets.getItem(name);
 }
 
 /** Store a secret, replacing any value under the same name. */
 export function writeSecret(name: string, value: string): Promise<void> {
-  return SecureStore.setItemAsync(name, value, SECURE_STORE_OPTIONS);
+  return databaseSecrets.setItem(name, value);
 }
 
 /**

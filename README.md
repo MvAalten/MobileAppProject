@@ -20,14 +20,14 @@ Needs Node, Python 3.12+ and GNU make. On Windows, install make with
 | `make lint` | ESLint for the app, ruff for `tools/` |
 | `make format` | ruff autofix + format for Python |
 | `make typecheck` | `tsc --noEmit` |
-| `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-release-manifest` (`node --test` for the no-network plugin and its guard), `test-op-sqlite`, `test-release-smoke` (`node --test` for the op-sqlite guard and the smoke script), `test-js` (Jest for the app in `src/`) |
-| `make test-py` / `make test-deps` / `make test-release-manifest` / `make test-op-sqlite` / `make test-release-smoke` / `make test-js` | Run one of the six suites |
+| `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-release-manifest` (`node --test` for the no-network plugin and its guard), `test-op-sqlite`, `test-release-smoke` (`node --test` for the op-sqlite guard and the smoke script), `test-platform-guard` (`node --test` for the ESLint rule around `src/platform/`), `test-js` (Jest for the app in `src/`) |
+| `make test-py` / `make test-deps` / `make test-release-manifest` / `make test-op-sqlite` / `make test-release-smoke` / `make test-platform-guard` / `make test-js` | Run one of the seven suites |
 | `make deps` | Fail if a production dependency has a non-open-source license or is banned (Google/Firebase, telemetry, `expo-updates`); see `scripts/check-deps.js` |
 | `make release-manifest` | Fail if release builds could get network permissions; see [No network in release builds](#no-network-in-release-builds) |
 | `make op-sqlite` | Fail unless op-sqlite is pinned and built with SQLCipher only; see [Encrypted database](#encrypted-database) |
 | `make doctor` | `expo-doctor` |
 
-No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm run check:op-sqlite`, `npm test` (Jest), `npm run test:deps`, `npm run test:release-manifest`, `npm run test:op-sqlite`, `npm run test:release-smoke`, etc. `npm run check` runs lint, typecheck, Jest, the script tests, the deps guard, the release-manifest guard and the op-sqlite guard, but not the Python tests (use `make check` for those).
+No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm run check:op-sqlite`, `npm test` (Jest), `npm run test:deps`, `npm run test:release-manifest`, `npm run test:op-sqlite`, `npm run test:release-smoke`, `npm run test:platform-guard`, etc. `npm run check` runs lint, typecheck, Jest, the script tests, the deps guard, the release-manifest guard and the op-sqlite guard, but not the Python tests (use `make check` for those).
 
 CI runs `make check` on Linux and Windows for every pull request (`.github/workflows/check.yml`).
 
@@ -91,6 +91,33 @@ aapt dump permissions app/build/outputs/apk/release/app-release.apk
 Neither command may list `android.permission.INTERNET`. The same commands on
 `app-debug.apk` still list it.
 
+## Platform interface
+
+Feature code never imports Expo device modules or op-sqlite directly. Everything that touches the
+device goes through `src/platform/` (import from `@/platform`), so the planned iOS port only has to
+replace that layer. Each capability has an interface file, an Android implementation
+(`*.device.ts`) and a web implementation (`*.device.web.ts`, which Metro uses for the web bundle):
+
+| Capability | Interface | Android today | Planned library (a plan, not a decision) |
+| --- | --- | --- | --- |
+| Secret storage | `secret-store.ts` | `expo-secure-store` (Android Keystore); holds the database key | (in use since ticket 4) |
+| Files: private storage, temp files | `files.ts` | `expo-file-system`: `Paths.document`, temp files in `Paths.cache/tmp/` | (in use) |
+| Biometrics / app lock | `biometrics.ts` | not implemented yet | `expo-local-authentication` (AndroidX BiometricPrompt) |
+| GPS | `location.ts` | not implemented yet | local Expo module on `android.location.LocationManager` (not `expo-location`, which uses Play services) |
+| Camera / barcode | `camera.ts` | not implemented yet | local Expo module on CameraX + `zxing-cpp` (not ML Kit) |
+
+- Every capability object has `support`: `available`, `not-implemented` (methods reject with
+  `NotImplementedError`) or `unavailable` (web; methods reject with `PlatformUnavailableError`).
+- File paths are relative to the app-private folder (`exports/a.json`); absolute paths and `..` are
+  rejected with `InvalidPathError`.
+- **Guard:** ESLint (`no-restricted-imports`, in `eslint.config.js`, run by `make lint`/`make check`)
+  fails on any import of `expo-secure-store`, `expo-file-system`, `expo-crypto`, `expo-location`,
+  `expo-camera`, `expo-local-authentication` or `@op-engineering/op-sqlite` (or a subpath) outside
+  `src/platform/`, `src/db/native.ts` and `src/db/native.web.ts`. Tests get mocked modules with
+  `jest.requireMock(...)`. `make test-platform-guard` tests the rule itself.
+- No new dependencies: the biometrics, GPS and camera tickets add their libraries. See
+  `docs/decisions.md`, "Ticket: platform interface skeleton", for why each was picked.
+
 ## Encrypted database
 
 All personal data goes into one SQLCipher-encrypted SQLite file, `fitness.db`, in the app's private
@@ -102,8 +129,8 @@ the app needs a development build (`make android`), not Expo Go.
 - `src/db/` holds the code. `openDatabase(key)` takes a raw 256-bit key (64 hex characters), opens the
   file with it and checks that SQLCipher is active (`PRAGMA cipher_version`) and that the file can be
   read. It throws `DatabaseOpenError` otherwise; it never falls back to an unencrypted database.
-  Only `src/db/native.ts` imports op-sqlite, expo-secure-store, expo-crypto and expo-file-system, so
-  tests mock that one file.
+  The rest of `src/db/` reaches the device only through `src/db/native.ts` (op-sqlite, expo-crypto,
+  expo-file-system, and the Keystore through the platform secret store), so tests mock that one file.
 - **One connection per app run.** `getDatabase()` (`src/db/connection.ts`) gets the key and calls
   `openDatabase` on the first call; every later or concurrent call shares that connection, which stays
   open until the process ends. If opening fails, the next call tries again. The app never closes a

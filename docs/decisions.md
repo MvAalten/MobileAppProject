@@ -285,3 +285,114 @@ Small choices made while building tickets, each with the alternative and the rea
   - Known limit: a launch stuck on the splash screen, or an ANR dialog that has not appeared yet, still passes.
 - **Tests:** `parseArgs` returns `{ error }` instead of exiting. `scripts/release-smoke.test.js` (`node:test`, 20 tests) covers `crashLines` (SIGABRT, FATAL EXCEPTION by pid, uncaught C++ exception, debuggerd by package, other apps ignored, pid prefix, CRLF), `inForeground` and `parseArgs`. It runs as `make test-release-smoke` and `npm run test:release-smoke`, and is part of `make test`/`make check` and `npm run check`.
 - **`openDatabase` is no longer exported from `@/db`**, so app code has to go through `getDatabase`. Tests import it from `@/db/database`.
+
+## Ticket: platform interface skeleton
+
+Typed interfaces for the device capabilities in `src/platform/`, so feature code never imports Expo or
+native modules directly (see README, "Platform interface"). No new dependencies; the app lock, GPS and
+scanner tickets fill in the implementations.
+
+### Design
+
+- **Three files per capability**: the interface (`secret-store.ts`, `files.ts`, `biometrics.ts`,
+  `location.ts`, `camera.ts`, no native imports), the Android implementation (`*.device.ts`) and the web
+  stub (`*.device.web.ts`), plus `common.ts` (errors, shared types) and `index.ts`. The ticket asked for
+  "one file per capability plus an index"; the interface is that one file, and keeping the
+  implementations separate lets each later ticket change only its own files. Same base-file/`.web.ts`
+  split as `src/db/native.ts`, so Metro picks the web file for the web bundle and Jest (native) the
+  device file. Alternative: `.android.ts`/`.ios.ts` files. Rejected: there is no iOS build yet and Jest
+  runs with the iOS platform, so an `.android.ts` file would not even be loaded in tests.
+- **Every capability object has `support`** (`available`, `not-implemented`, `unavailable`), so a screen can
+  hide a button without calling and catching. All methods return promises, also the stubs: a
+  not-implemented method returns a promise rejected with `NotImplementedError` ("throws" in an `async`
+  sense), a web method one rejected with `PlatformUnavailableError`. Both carry `capability` and `method`.
+  They are different classes on purpose: "not built yet" is a bug to fix before release, "no such thing on
+  web" is permanent.
+- **Secret store is a factory with a namespace** (`createSecretStore({ service })`), with `getItem`,
+  `setItem` and `deleteItem`. `deleteItem` is new; the delete-all ticket needs it to wipe the key. The
+  Android options are exactly ticket 4's (`requireAuthentication: false`,
+  `WHEN_UNLOCKED_THIS_DEVICE_ONLY`), now per service instead of hard-coded in `native.ts`.
+- **Files take relative paths only**, under `Paths.document`; absolute paths, URIs, `..`, `.`, empty segments,
+  backslashes and NUL are rejected with `InvalidPathError` before any native call. Temp files go to
+  `Paths.cache/tmp/` (one folder, so `deleteAllTempFiles` can clear leftovers after a crash) and get
+  a time + counter name; the folder is private, so the name need not be unguessable. Missing parent
+  folders are created on write. `delete` of a missing file resolves. The picker and share sheet are left
+  to the import/export tickets.
+- **Camera covers what needs no view**: permission, `capturePhoto` (into a temp file) and
+  `decodeBarcodes(imageUri)`. The live preview will be a React component added by the scanner ticket.
+- **Location** has permission, one fix and `watchFixes({ intervalMs })` returning a `Subscription`; background
+  permission and the foreground service are the GPS tickets' job.
+
+### Keystore refactor
+
+- `src/db/native.ts` no longer imports `expo-secure-store`: `readSecret`/`writeSecret` call
+  `createSecretStore({ service: 'fitness-db' })` from `@/platform`. Same function names, same options,
+  same item name, so the Keystore alias (`AES/GCM/NoPadding:fitness-db:keystoreUnauthenticated`) and
+  `SecureStore.xml` entry are unchanged and existing installs keep their key. The existing
+  `db-native.test.ts` checks of the SecureStore call options pass unchanged.
+- `src/db/key-provider.ts` types its backend's `read`/`write` as `SecretStore['getItem']`/`['setItem']`
+  and still gets them through `native.ts`, so all tests that mock `@/db/native` keep working. It
+  never imported expo-secure-store itself. `connection.ts` and `database.ts` are untouched.
+- `expo-crypto` (random bytes) and the op-sqlite folder check (`expo-file-system`) stay in `native.ts`:
+  they are database-specific, the file check looks in op-sqlite's `databases/` folder rather than private
+  storage, and moving them would change tested code for no gain. `native.web.ts` is unchanged.
+
+### Guard
+
+- `eslint.config.js` adds `no-restricted-imports` (error) for `expo-secure-store`, `expo-file-system`,
+  `expo-crypto`, `expo-location`, `expo-camera`, `expo-local-authentication` and
+  `@op-engineering/op-sqlite`, plus their subpaths (`expo-file-system/legacy`), for every file except
+  `src/platform/**`, `src/db/native.ts` and `src/db/native.web.ts`. The exact two files instead of a
+  `native*.ts` glob, so a new `native-helpers.ts` cannot slip through. `make lint` (`npx expo lint`, part
+  of `make check`) runs it on `src/`. `import type` is also caught, on purpose.
+- Tests are not exempt: `db-native.test.ts` now gets its mocks with `jest.requireMock(...)` instead of
+  importing the modules. Alternative: exempt `src/__tests__/`. Rejected: then a test could hide a real
+  import path, and `requireMock` is the same thing with one line more. `require()` is already blocked by
+  `@typescript-eslint/no-require-imports`.
+- `scripts/platform-import-guard.test.js` (`make test-platform-guard`, in `make test`/`make check` and
+  `npm run check`) runs the real config on snippets: every module is forbidden in `src/app`, `src/db`,
+  `src/__tests__` and look-alike folders, subpaths and type imports are caught, the boundary files are
+  allowed. It is a `node --test` file, not Jest: ESLint 9 loads its config with a dynamic `import()`, which
+  Jest's module system rejects.
+
+### Planned libraries (a plan, not a decision)
+
+Criteria: open source, no Google Play services, no network. Each later ticket decides and checks with
+`make deps` and the merged manifest.
+
+- **Secret store: `expo-secure-store`** (MIT). Already decided in ticket 4.
+- **Files: `expo-file-system`** (MIT). Already a dependency; its download/upload functions are never used.
+- **Biometrics: `expo-local-authentication`** (MIT), which uses AndroidX `BiometricPrompt`
+  (`androidx.biometric`, Apache-2.0, already in the app through expo-secure-store). No Play services, no
+  network. The app lock ticket must unblock `USE_BIOMETRIC` in `app.json` (`blockedPermissions`, ticket 4),
+  and keep the database key independent of biometrics (a new fingerprint must not lock the database).
+- **GPS: a small local Expo module on `android.location.LocationManager` (`GPS_PROVIDER`)** plus a
+  foreground service. Not `expo-location`: on Android it uses the Fused Location Provider from
+  `play-services-location` (closed source, needs Play services; the `play-services` pattern in
+  `make deps` would also flag it if it were an npm package, but it is a Gradle dependency, so the GPS ticket
+  must check the merged Gradle dependencies itself). To evaluate as well: `@react-native-community/geolocation`
+  (MIT) with `locationProvider: 'android'`, if its Gradle build has no Play services dependency. Not
+  verified in this ticket.
+- **Camera / barcode: a local Expo module on CameraX (`androidx.camera`, Apache-2.0) with `zxing-cpp`
+  (Apache-2.0)**, as the ticket list says. Not `expo-camera` or VisionCamera for scanning: on Android both
+  decode barcodes with Google ML Kit, which is closed source. OCR (Tesseract) is chosen in its own ticket.
+- `expo-location`, `expo-camera` and `expo-local-authentication` are in the guard list anyway, so whichever
+  library is added later, it stays behind `src/platform/`.
+
+### Tests
+
+- `platform-secret-store.test.ts`: the Android store calls `getItemAsync`/`setItemAsync`/`deleteItemAsync`
+  with the service as `keychainService`, no authentication and `WHEN_UNLOCKED_THIS_DEVICE_ONLY`; two
+  services stay apart; native rejections pass through; the web stub rejects every method with
+  `PlatformUnavailableError` and never calls SecureStore.
+- `platform-files.test.ts`: an in-memory fake of `File`/`Directory`/`Paths`. Writes go under
+  `Paths.document` after creating parent folders; read/exists/delete; delete of a missing file is a no-op;
+  11 bad paths are rejected for all six path methods before any `File` is constructed; temp files in
+  `cache/tmp` with their extension and unique names, single and bulk delete (private files kept), bad
+  extensions; the web stub rejects all eight methods.
+- `platform-capabilities.test.ts`: biometrics, location and camera report `not-implemented`, every method
+  returns a promise rejected with `NotImplementedError` naming capability and method; the web stubs reject
+  with `PlatformUnavailableError`; device and web files export the same names and methods (all five
+  capabilities); `@/platform` exports the device implementations.
+- Existing tests: unchanged and green, except the two `import` lines in `db-native.test.ts` that became
+  `jest.requireMock`.
