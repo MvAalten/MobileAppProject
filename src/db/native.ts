@@ -31,8 +31,9 @@ export type NativeConnection = {
  * whether it already shut down. A new thread can get the dead worker's recycled id, and
  * then `shutdown()` throws inside a destructor and the app aborts (SIGABRT). While this
  * array holds the database object, its `WorkerThread` is never destroyed, so that check
- * never runs. Costs a few hundred bytes per closed connection; the app closes one only
- * when opening fails. See docs/decisions.md, "Fix: release crash on startup".
+ * never runs. Leaks one OPDatabase plus one joined WorkerThread object (no OS thread, no
+ * file handle) per closed connection; the app closes one only when opening fails.
+ * See docs/decisions.md, "Fix: release crash on startup".
  */
 const closedConnections: unknown[] = [];
 

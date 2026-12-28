@@ -1,5 +1,5 @@
 export { getDatabase } from './connection';
-export { DATABASE_NAME, DatabaseOpenError, openDatabase, type Database } from './database';
+export { DATABASE_NAME, DatabaseOpenError, type Database } from './database';
 export { toSqlCipherRawKey } from './key';
 export {
   createKeystoreKeyProvider,

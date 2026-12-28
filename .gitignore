@@ -46,3 +46,6 @@ example
 .venv/
 __pycache__/
 .ruff_cache/
+
+# Agent worktrees (local only)
+.claude/worktrees/

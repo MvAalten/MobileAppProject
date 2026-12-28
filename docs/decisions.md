@@ -204,10 +204,13 @@ Small choices made while building tickets, each with the alternative and the rea
   - A connection that stays referenced keeps its worker thread alive. Live threads never share an id, so no destructor can match it.
 - **Every remaining close keeps the op-sqlite object reachable** (`native.ts`, `closedConnections`).
   - The only close left is `safeClose` on `openDatabase`'s failure path. `NativeConnection.close` first pushes the op-sqlite `DB` object onto a module-level array, then calls `db.close()`.
-  - The `DB` object returned by `open()` keeps the native object, and with it its NativeState, reachable. Its `closeAsync` and `executeBatch` closures capture it (`functions.ts`, `enhanceDB`).
+  - The `DB` object returned by `open()` keeps the native object, and with it its NativeState, reachable (read from source). Precisely:
+    - Only the JS closures over `db` inside `enhanceDB` in `src/functions.ts` (`closeAsync`, `executeBatch`, `transaction`, …) do this.
+    - The methods copied over from the native object (`execute`, `close`, …) are `HFN(this)` host functions that hold only a raw `OPDatabase*`, so they keep nothing alive.
+    - A future op-sqlite refactor that drops these closures would silently bring the crash back. Re-run `make release-smoke` on every op-sqlite upgrade.
   - `OPDatabase::worker_thread` is therefore never released, so `~WorkerThread` never runs during the process. Executors that are finalized only decrement the refcount.
-  - `~OPDatabase` is never reached either. If it were, it would return early, because `close()` sets `invalidated` (OPDatabase.cpp:886).
-  - Cost: one small native object and one stopped thread object per failed open, until the process ends.
+  - `~OPDatabase` is never reached either. If it were, `invalidate()` would return early, because `close()` sets `invalidated` (OPDatabase.cpp:353-354 and 885-888, read from source). Only the member destructors would then run, which includes the `shared_ptr<WorkerThread>`.
+  - Leak size: one `OPDatabase` plus one joined `WorkerThread` object per failed open attempt, until the process ends. No OS thread is left (it was joined), and no file handle (`opsqlite_close` ran in `close()`).
 - **The suggestion "close only after the worker drained (awaited execute + `setTimeout 0`)" was not used.** It would not help: `close()` already drains and joins. The crash happens later, when Hermes destroys the `WorkerThread`, on a thread we do not control.
 - **Kept from tickets 3 and 4:**
   - the open order (busy_timeout, cipher_version, `sqlite_master`, WAL) and every check, unchanged in `openDatabase`;
@@ -245,6 +248,25 @@ Small choices made while building tickets, each with the alternative and the rea
 
 ### Limits
 
-- The workaround depends on op-sqlite 19.0.8 internals: `close()` joins the worker, and `enhanceDB` keeps the native object reachable. Re-check both, and run `make release-smoke`, on every op-sqlite upgrade.
-- A JS runtime teardown (a dev reload, or React Native's `invalidate`) still destroys these objects. That runs on the JS thread, which is older than any worker, and does not happen in a release build.
+- The workaround depends on op-sqlite 19.0.8 internals: `close()` joins the worker, and the `enhanceDB` closures keep the native object reachable (see above). Re-check both, and run `make release-smoke`, on every op-sqlite upgrade.
+- **JS runtime teardown** (a dev reload, or anything else that destroys the JS context):
+  - The healthy shared connection is closed cleanly. The runtime destroys its NativeState, and `~OPDatabase` → `invalidate()` interrupts, drains and joins the still-live worker before closing the handle (OPSqlite.cpp:29-39, OPDatabase.cpp:885-918, read from source).
+  - The leaked failed-open objects are destroyed at teardown too, and their `~WorkerThread` runs the id check against a dead worker. That is only safe if it runs on a thread created before the worker, which is expected to be the JS thread that tears down the runtime. This is unverified.
+  - A release build has no reloads, so this only matters in development.
 - Never let a `DB` object from op-sqlite become unreachable, closed or not. That rule now applies to any future code that opens a second database (for example import or export).
+
+### Review round 1 (crash fix)
+
+- **Failed-open path checked on the emulator.** This path is where `closedConnections` matters.
+  - Setup: we launched the release build once to create the key and database. Then, as root, we replaced `fitness.db` with a plaintext SQLite file (owner, mode and SELinux label restored with `restorecon`), deleted `-wal` and `-shm`, and kept `SecureStore.xml`.
+  - 10 release launches. Each one opened Settings, which showed `Storage: error - Could not read fitness.db (wrong key, not encrypted, or locked).` The process stayed alive, and logcat had no `Fatal signal`/`SIGABRT`/`FATAL EXCEPTION`/uncaught-exception line.
+  - The plaintext file was left unchanged and no new key was written. We ran `adb unroot` afterwards.
+- **`release-smoke.js` hardened:**
+  - It prints `WARNING: uninstalling <pkg> on <serial>: ALL app data (database, key) will be deleted` before the uninstall, and `--keep-data` skips the fresh round.
+  - The pid in a log line must match exactly: the threadtime pid column, or the libc `pid N (` form as a whole word. pid 123 no longer matches 1234.
+  - After `am start -W` it waits about 2 s for the process ("process not found after start").
+  - It checks that `dumpsys activity activities` shows one of the app's activities resumed or focused ("app not in the foreground").
+  - Missing prerequisites (APK, SDK, adb, emulator, app.json, bad arguments) all exit 2, and adb is checked before the emulator lookup. A failed launch exits 1, and an adb spawn error (`r.error`, for example ENOENT) is reported.
+  - Known limit: a launch stuck on the splash screen, or an ANR dialog that has not appeared yet, still passes.
+- **Tests:** `parseArgs` returns `{ error }` instead of exiting. `scripts/release-smoke.test.js` (`node:test`, 20 tests) covers `crashLines` (SIGABRT, FATAL EXCEPTION by pid, uncaught C++ exception, debuggerd by package, other apps ignored, pid prefix, CRLF), `inForeground` and `parseArgs`. It runs as `make test-release-smoke` and `npm run test:release-smoke`, and is part of `make test`/`make check` and `npm run check`.
+- **`openDatabase` is no longer exported from `@/db`**, so app code has to go through `getDatabase`. Tests import it from `@/db/database`.

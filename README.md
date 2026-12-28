@@ -15,19 +15,19 @@ Needs Node, Python 3.12+ and GNU make. On Windows, install make with
 | `make usb` / `make wifi` / `make tunnel` / `make web` | Pick a connection mode |
 | `make android` | Start the emulator, build + install the dev build, start Metro; see [Android emulator](#android-emulator) |
 | `make emulator` / `make avd` | Only start the emulator / only create it |
-| `make release-smoke` | Install the release APK on the running emulator and launch it repeatedly; fails on a crash. Deletes the app's data. Not part of `make check`; see [Release smoke check](#release-smoke-check) |
+| `make release-smoke` | Install the release APK on the running emulator and launch it repeatedly; fails on a crash. **Deletes ALL app data (database, key) on the emulator.** Not part of `make check`; see [Release smoke check](#release-smoke-check) |
 | `make check` | Lint + typecheck + tests + deps + release-manifest + op-sqlite: run before every commit |
 | `make lint` | ESLint for the app, ruff for `tools/` |
 | `make format` | ruff autofix + format for Python |
 | `make typecheck` | `tsc --noEmit` |
-| `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-release-manifest` (`node --test` for the no-network plugin and its guard), `test-js` (Jest for the app in `src/`) |
-| `make test-py` / `make test-deps` / `make test-release-manifest` / `make test-op-sqlite` / `make test-js` | Run one of the five suites |
+| `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-release-manifest` (`node --test` for the no-network plugin and its guard), `test-op-sqlite`, `test-release-smoke` (`node --test` for the op-sqlite guard and the smoke script), `test-js` (Jest for the app in `src/`) |
+| `make test-py` / `make test-deps` / `make test-release-manifest` / `make test-op-sqlite` / `make test-release-smoke` / `make test-js` | Run one of the six suites |
 | `make deps` | Fail if a production dependency has a non-open-source license or is banned (Google/Firebase, telemetry, `expo-updates`); see `scripts/check-deps.js` |
 | `make release-manifest` | Fail if release builds could get network permissions; see [No network in release builds](#no-network-in-release-builds) |
 | `make op-sqlite` | Fail unless op-sqlite is pinned and built with SQLCipher only; see [Encrypted database](#encrypted-database) |
 | `make doctor` | `expo-doctor` |
 
-No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm run check:op-sqlite`, `npm test` (Jest), `npm run test:deps`, `npm run test:release-manifest`, `npm run test:op-sqlite`, etc. `npm run check` runs lint, typecheck, Jest, the script tests, the deps guard, the release-manifest guard and the op-sqlite guard, but not the Python tests (use `make check` for those).
+No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm run check:op-sqlite`, `npm test` (Jest), `npm run test:deps`, `npm run test:release-manifest`, `npm run test:op-sqlite`, `npm run test:release-smoke`, etc. `npm run check` runs lint, typecheck, Jest, the script tests, the deps guard, the release-manifest guard and the op-sqlite guard, but not the Python tests (use `make check` for those).
 
 CI runs `make check` on Linux and Windows for every pull request (`.github/workflows/check.yml`).
 
@@ -133,8 +133,9 @@ the app needs a development build (`make android`), not Expo Go.
   cannot be read. Delete-all and import are later tickets. To start over on a device: Android Settings →
   Apps → this app → Storage → Clear storage. On the emulator: `adb shell pm clear com.mvaalten.healthapp`.
   Both delete all app data, including the database.
-- Settings shows (from the shared connection, which it does not close) `Storage: encrypted (SQLCipher <version>)` when it works, the `Storage: key missing - …` line
-  above, `Storage: error - <message>` for other failures, and `Storage: not available on web` in the web build.
+- Settings shows `Storage: encrypted (SQLCipher <version>)` when it works, the `Storage: key missing - …` line
+  above, `Storage: error - <message>` for other failures, and `Storage: not available on web` in the web build
+  (it reads the shared connection and does not close it).
 - To check on the emulator that the key is stored encrypted (the `ct` field is Base64 ciphertext, not
   64 hex characters):
   ```bash
@@ -172,13 +173,17 @@ make emulator            # if it is not running yet
 make release-smoke       # or: node scripts/release-smoke.js --apk path/to.apk --launches 20
 ```
 
-`scripts/release-smoke.js` uninstalls the app (this deletes its data on the emulator), installs the APK
+`scripts/release-smoke.js` prints `WARNING: uninstalling <pkg> on <serial>: ALL app data (database, key) will be deleted`,
+then uninstalls the app, installs the APK
 and launches it `LAUNCHES` times (default 10) with a force-stop before each launch: the first launch
 starts with no data, the rest read the existing key and database. Then it installs the APK again over
 that data (`adb install -r`) and launches it `LAUNCHES` times more. A launch fails if the app's process
-is not alive (or has a new pid) 6 s after the start (`--wait` changes this), or if logcat shows a
-`FATAL EXCEPTION`, `Fatal signal`/`SIGABRT` or an uncaught C++ exception for the app. It exits 1 if any
-launch failed. Set `APK=...` to test another APK. It needs a running emulator, so it is not part of
+does not appear within about 2 s of the start, is not alive (or has a new pid) 6 s after the start
+(`--wait` changes this), is not the resumed/focused activity (`dumpsys activity`), or if logcat shows a
+`FATAL EXCEPTION`, `Fatal signal`/`SIGABRT` or an uncaught C++ exception for the app's pid or package.
+`--keep-data` skips the fresh round, so nothing is uninstalled. A launch stuck on the splash screen, or an
+ANR not yet shown, still counts as a pass. It exits 1 if any launch failed and 2 if a prerequisite (APK,
+SDK, adb, emulator) is missing. Set `APK=...` to test another APK. It needs a running emulator, so it is not part of
 `make check` or CI.
 
 ## Expo template notes
