@@ -221,6 +221,18 @@ Small choices made while building tickets, each with the alternative and the rea
   - `unavailable` on web, which `checkStorage` returns before `getDatabase` is called.
 - **`forgetDatabaseForTests()`** in `connection.ts` simulates an app restart in `settings.test.tsx`. It is not exported from `@/db`, and it keeps the forgotten connection referenced too. We tried a full `jest.resetModules()` per test instead, but `@testing-library/react-native` registers hooks when it is imported, so it cannot be required inside a test.
 
+### Tests
+
+- **`src/__tests__/db-connection.test.ts`** covers `getDatabase`:
+  - concurrent calls share one in-flight open (one key lookup, one `open`, the same object);
+  - a failed open, or a failed key lookup, rejects every sharing caller and clears the state, so the next call retries from the start and can succeed;
+  - key-missing opens nothing and asks again on the next call;
+  - after success, later calls reuse the connection and never call `open` or the provider, even with a different provider or `open` argument (documented behaviour);
+  - `forgetDatabaseForTests` makes the next call open again, and the forgotten connection stays referenced (checked with a `WeakRef` and a forced GC);
+  - `close` is never called on the shared connection, through reuse, concurrency, failure or forgetting.
+- **`closedConnections` in `native.ts`** is checked through behaviour, so no test-only accessor was added. In `db-native.test.ts`, with op-sqlite mocked, a `WeakRef` to the op-sqlite object must survive a forced GC after `close()`, also when `db.close()` throws (the error is rethrown). A control case shows that an object that is never closed is collected, so the check can fail. The GC is enabled with `v8.setFlagsFromString('--expose-gc')`, so no Jest flag is needed.
+- **`src/__tests__/db-barrel.test.ts`** asserts that `@/db` does not export `openDatabase`, `forgetDatabaseForTests` or `closeDatabase`, and still exports `getDatabase`.
+
 ### Release smoke check
 
 - **`scripts/release-smoke.js` (`make release-smoke`).** It finds the SDK through the helpers that `scripts/android.js` now exports (`findSdk`, `tools`, `sdkEnv`, `runningEmulator`), takes the package id from `app.json` and the launcher activity from `cmd package resolve-activity`. It runs two rounds:
