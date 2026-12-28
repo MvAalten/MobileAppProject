@@ -1,4 +1,5 @@
-import { closeDatabase, openDatabase } from './database';
+import { getDatabase } from './connection';
+import { openDatabase } from './database';
 import { DatabaseKeyMissingError, defaultKeyProvider, type KeyProvider } from './key-provider';
 import { isDatabaseAvailable } from './native';
 
@@ -13,8 +14,9 @@ export type StorageStatus =
 let inFlight: Promise<StorageStatus> | null = null;
 
 /**
- * Open the database with the provider's key, report the SQLCipher version, and close it.
- * Concurrent calls share one check, so two screens never open the file at the same time.
+ * Get the app's shared database connection (`getDatabase`, opened with the provider's key on
+ * the first call) and report its SQLCipher version. The connection stays open. Concurrent
+ * calls share one check. After a failure the next call tries to open again.
  * On web there is no database and the result is `unavailable`.
  */
 export function checkStorage(
@@ -27,8 +29,7 @@ export function checkStorage(
 
   inFlight = (async (): Promise<StorageStatus> => {
     try {
-      const db = await open(await provider.getKey());
-      closeDatabase(db);
+      const db = await getDatabase(provider, open);
       return { state: 'encrypted', cipherVersion: db.cipherVersion };
     } catch (error) {
       if (error instanceof DatabaseKeyMissingError) return { state: 'key-missing' };

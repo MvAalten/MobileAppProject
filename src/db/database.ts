@@ -25,6 +25,7 @@ export class DatabaseOpenError extends Error {
  * plaintext file) and switch to WAL. A plaintext `fitness.db` is rejected, never
  * migrated or deleted. If any step fails, the connection is closed and a
  * DatabaseOpenError is thrown. There is no fallback to an unencrypted database.
+ * The app opens through `getDatabase` (connection.ts), which calls this once per run.
  */
 export async function openDatabase(key: string): Promise<Database> {
   let rawKey: string;
@@ -83,11 +84,11 @@ export async function openDatabase(key: string): Promise<Database> {
   }
 }
 
-/** Close the database. Safe to call on a connection that is already closed. */
-export function closeDatabase(db: Database): void {
-  safeClose(db.connection);
-}
-
+/**
+ * Only for a connection that failed its checks; the app's working connection is never
+ * closed (see `connection.ts`). `NativeConnection.close` keeps the op-sqlite object
+ * reachable after closing it, which is what makes closing safe (see `native.ts`).
+ */
 function safeClose(connection: NativeConnection): void {
   try {
     connection.close();

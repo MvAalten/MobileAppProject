@@ -12,6 +12,9 @@
 #   make android    start the emulator, build + install the app, start Metro
 #   make emulator   only start the emulator (and wait until it has booted)
 #   make avd        create the emulator once (AVD=fitness_api36)
+#   make release-smoke  install the release APK on the running emulator and launch it
+#                   2 x LAUNCHES times (default 10); fails on a crash. Deletes the app's data.
+#                   APK=path/to.apk to test another APK. Not part of make check (needs an emulator).
 #
 #   make wifi PHONE=192.168.2.14   also adb-connect that phone and auto-open Expo Go
 #   make PORT=8082                 use another Metro port
@@ -39,6 +42,9 @@ PORT ?= 8081
 export PORT
 export PHONE
 
+LAUNCHES ?= 10
+APK ?= android/app/build/outputs/apk/release/app-release.apk
+
 ifeq ($(OS),Windows_NT)
   PYTHON ?= python
   VENV_BIN := .venv/Scripts
@@ -55,12 +61,12 @@ NODE_STAMP := node_modules/.package-lock.json
 
 .DEFAULT_GOAL := start
 .NOTPARALLEL:
-.PHONY: help start usb wifi tunnel web android emulator avd install setup venv \
+.PHONY: help start usb wifi tunnel web android emulator avd release-smoke install setup venv \
         check lint lint-js lint-py format typecheck test test-py test-deps test-release-manifest test-op-sqlite test-js deps release-manifest op-sqlite doctor
 
 help:
 	@echo Run:     make [start] / usb / wifi / tunnel / web
-	@echo Android: make android / emulator / avd
+	@echo Android: make android / emulator / avd / release-smoke
 	@echo Setup:   make setup
 	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / test-py / test-deps / test-release-manifest / test-op-sqlite / test-js / deps / release-manifest / op-sqlite / doctor
 
@@ -89,6 +95,9 @@ emulator:
 
 avd:
 	node scripts/android.js avd
+
+release-smoke:
+	node scripts/release-smoke.js --apk $(APK) --launches $(LAUNCHES)
 
 # ---- setup ------------------------------------------------------------
 

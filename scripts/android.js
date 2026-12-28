@@ -129,6 +129,6 @@ async function main(cmd) {
   process.exit(2);
 }
 
-module.exports = { sdkCandidates };
+module.exports = { sdkCandidates, findSdk, tools, sdkEnv, runningEmulator };
 
 if (require.main === module) main(process.argv[2]);

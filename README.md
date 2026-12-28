@@ -15,6 +15,7 @@ Needs Node, Python 3.12+ and GNU make. On Windows, install make with
 | `make usb` / `make wifi` / `make tunnel` / `make web` | Pick a connection mode |
 | `make android` | Start the emulator, build + install the dev build, start Metro; see [Android emulator](#android-emulator) |
 | `make emulator` / `make avd` | Only start the emulator / only create it |
+| `make release-smoke` | Install the release APK on the running emulator and launch it repeatedly; fails on a crash. Deletes the app's data. Not part of `make check`; see [Release smoke check](#release-smoke-check) |
 | `make check` | Lint + typecheck + tests + deps + release-manifest + op-sqlite: run before every commit |
 | `make lint` | ESLint for the app, ruff for `tools/` |
 | `make format` | ruff autofix + format for Python |
@@ -103,6 +104,12 @@ the app needs a development build (`make android`), not Expo Go.
   read. It throws `DatabaseOpenError` otherwise; it never falls back to an unencrypted database.
   Only `src/db/native.ts` imports op-sqlite, expo-secure-store, expo-crypto and expo-file-system, so
   tests mock that one file.
+- **One connection per app run.** `getDatabase()` (`src/db/connection.ts`) gets the key and calls
+  `openDatabase` on the first call; every later or concurrent call shares that connection, which stays
+  open until the process ends. If opening fails, the next call tries again. The app never closes a
+  working connection: with op-sqlite 19.0.8 a closed connection could crash a release build later
+  (SIGABRT from `WorkerThread::shutdown()`), so a connection that fails its checks is closed but kept
+  referenced. See `docs/decisions.md`, "Fix: release crash on startup".
 - **The key lives in the Android Keystore.** On first launch `src/db/key-provider.ts` takes 32 bytes
   from the platform CSPRNG (`expo-crypto` `getRandomBytesAsync`, Android `SecureRandom`) and stores them as
   64 hex characters with [`expo-secure-store`](https://docs.expo.dev/versions/v58.0.0/sdk/securestore/)
@@ -126,7 +133,7 @@ the app needs a development build (`make android`), not Expo Go.
   cannot be read. Delete-all and import are later tickets. To start over on a device: Android Settings →
   Apps → this app → Storage → Clear storage. On the emulator: `adb shell pm clear com.mvaalten.healthapp`.
   Both delete all app data, including the database.
-- Settings shows `Storage: encrypted (SQLCipher <version>)` when it works, the `Storage: key missing - …` line
+- Settings shows (from the shared connection, which it does not close) `Storage: encrypted (SQLCipher <version>)` when it works, the `Storage: key missing - …` line
   above, `Storage: error - <message>` for other failures, and `Storage: not available on web` in the web build.
 - To check on the emulator that the key is stored encrypted (the `ct` field is Base64 ciphertext, not
   64 hex characters):
@@ -152,6 +159,27 @@ the app needs a development build (`make android`), not Expo Go.
   ```
 - The op-sqlite version is pinned. After changing it or the `op-sqlite` block, rebuild with
   `npx expo prebuild --clean` / `make android`.
+
+### Release smoke check
+
+The release build can crash where the debug build does not (other timing, Hermes GC on background
+threads). Jest cannot see that, so after changing anything in `src/db/` or upgrading op-sqlite, run:
+
+```bash
+npx expo prebuild --platform android --no-install
+cd android && ./gradlew assembleRelease && cd ..
+make emulator            # if it is not running yet
+make release-smoke       # or: node scripts/release-smoke.js --apk path/to.apk --launches 20
+```
+
+`scripts/release-smoke.js` uninstalls the app (this deletes its data on the emulator), installs the APK
+and launches it `LAUNCHES` times (default 10) with a force-stop before each launch: the first launch
+starts with no data, the rest read the existing key and database. Then it installs the APK again over
+that data (`adb install -r`) and launches it `LAUNCHES` times more. A launch fails if the app's process
+is not alive (or has a new pid) 6 s after the start (`--wait` changes this), or if logcat shows a
+`FATAL EXCEPTION`, `Fatal signal`/`SIGABRT` or an uncaught C++ exception for the app. It exits 1 if any
+launch failed. Set `APK=...` to test another APK. It needs a running emulator, so it is not part of
+`make check` or CI.
 
 ## Expo template notes
 
