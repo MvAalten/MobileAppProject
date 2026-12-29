@@ -406,3 +406,15 @@ Criteria: open source, no Google Play services, no network. Each later ticket de
   with `PlatformUnavailableError`; device and web files export the same names and methods (all five
   capabilities); `@/platform` exports the device implementations.
 - Existing tests: unchanged and green; in `db-native.test.ts` two imports replaced by `jest.requireMock`.
+
+### Emulator check
+
+Emulator `fitness_api36` (Android 16, x86_64), APKs built from this branch after review round 1
+(`-PreactNativeArchitectures=x86_64`).
+
+- Debug build: `pm clear`, launch: Settings shows `Storage: encrypted (SQLCipher 4.21.0 community)`;
+  `databases/fitness.db` and `shared_prefs/SecureStore.xml` were created. `am force-stop`, relaunch: still
+  encrypted, and `SecureStore.xml` has the same MD5, so the key written through the platform secret store
+  was read back, not regenerated. The first 16 bytes of `fitness.db` are not `SQLite format 3`. No
+  `FATAL EXCEPTION`, `SIGABRT`, `NotImplementedError` or `PlatformUnavailableError` in logcat.
+- Release build: `make release-smoke` passed, 20/20 launches (10 fresh, 10 over existing data).
