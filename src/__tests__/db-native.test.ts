@@ -1,8 +1,4 @@
-import { getRandomBytesAsync } from "expo-crypto";
-import * as SecureStore from "expo-secure-store";
-
 import { createKeystoreKeyProvider, DatabaseKeyError } from "@/db/key-provider";
-import { open as opSqliteOpen } from "@op-engineering/op-sqlite";
 
 import { collectGarbage } from "./helpers/gc";
 
@@ -14,6 +10,19 @@ import {
   secureRandomBytes,
   writeSecret,
 } from "@/db/native";
+
+// Only src/platform/ and src/db/native.ts and native.web.ts may import device modules (ESLint
+// no-restricted-imports), so the mocks are fetched with jest.requireMock.
+const { getRandomBytesAsync } = jest.requireMock<{
+  getRandomBytesAsync: jest.Mock;
+}>("expo-crypto");
+const SecureStore = jest.requireMock<{
+  getItemAsync: jest.Mock;
+  setItemAsync: jest.Mock;
+}>("expo-secure-store");
+const { open: opSqliteOpen } = jest.requireMock<{ open: jest.Mock }>(
+  "@op-engineering/op-sqlite",
+);
 
 const mockExists = new Map<string, boolean>();
 const mockFileCtor = jest.fn();

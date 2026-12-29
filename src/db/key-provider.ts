@@ -1,9 +1,11 @@
 /**
  * Where the database key comes from: a random 256-bit key, generated once per install
- * and kept in the Android Keystore through expo-secure-store (see `native.ts`). Debug and
- * release builds use the same provider. The key is never logged and never put in an
- * error message or the UI.
+ * and kept in the Android Keystore through the platform secret store (`@/platform`,
+ * expo-secure-store underneath; see `native.ts`). Debug and release builds use the same
+ * provider. The key is never logged and never put in an error message or the UI.
  */
+import type { SecretStore } from '@/platform';
+
 import { DATABASE_NAME } from './database';
 import { isRawKey } from './key';
 import { databaseFileExists, readSecret, secureRandomBytes, writeSecret } from './native';
@@ -13,16 +15,20 @@ export interface KeyProvider {
   getKey(): Promise<string>;
 }
 
-/** Name of the SecureStore item that holds the key. */
+/** Name of the secret store item that holds the key. */
 export const KEY_ITEM_NAME = 'sqlcipher_key_v1';
 
 /** Key length in bytes (256 bits). */
 export const KEY_BYTES = 32;
 
-/** The device functions the Keystore provider needs. Tests pass fakes. */
+/**
+ * The device functions the Keystore provider needs. `read` and `write` are the platform
+ * `SecretStore`'s `getItem` and `setItem` (service `fitness-db`, see `native.ts`). Tests
+ * pass fakes.
+ */
 export type KeyStoreBackend = {
-  read(name: string): Promise<string | null>;
-  write(name: string, value: string): Promise<void>;
+  read: SecretStore['getItem'];
+  write: SecretStore['setItem'];
   randomBytes(count: number): Promise<Uint8Array>;
   databaseExists(name: string): boolean | Promise<boolean>;
 };
