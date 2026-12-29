@@ -49,7 +49,7 @@ describe('useStorageStatus', () => {
     mockSetters.length = 0;
     const { unmount, result } = await renderHook(() => useStorageStatus());
     await unmount();
-    await act(async () => g.resolve({ state: 'encrypted', cipherVersion: '4' }));
+    await act(async () => g.resolve({ state: 'encrypted', cipherVersion: '4', schemaVersion: 1 }));
 
     expect(mockCheck).toHaveBeenCalledTimes(1);
     expect(mockSetters.length).toBeGreaterThan(0);

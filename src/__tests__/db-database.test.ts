@@ -1,10 +1,13 @@
 import { DATABASE_NAME, DatabaseOpenError, openDatabase } from '@/db/database';
+import { DatabaseMigrationError, DatabaseTooNewError } from '@/db/errors';
+import { LATEST_SCHEMA_VERSION } from '@/db/migrations';
 import { openNativeConnection } from '@/db/native';
 
 // A real op-sqlite import fails under Jest, so the native wrapper is replaced.
 jest.mock('@/db/native', () => ({
   isDatabaseAvailable: true,
   openNativeConnection: jest.fn(),
+  databaseFiles: {},
 }));
 
 const KEY = 'ab12'.repeat(16);
@@ -19,6 +22,8 @@ function makeConnection(overrides: Record<string, Handler> = {}) {
     'PRAGMA cipher_version': async () => ({ rows: [{ cipher_version: '4.21.0 community' }] }),
     'SELECT count(*) AS count FROM sqlite_master': async () => ({ rows: [{ count: 0 }] }),
     'PRAGMA journal_mode = WAL': async () => ({ rows: [{ journal_mode: 'wal' }] }),
+    // Already at the newest schema, so migrate only reads the version.
+    'PRAGMA main.user_version': async () => ({ rows: [{ user_version: LATEST_SCHEMA_VERSION }] }),
   };
   const handlers = { ...defaults, ...overrides };
   return {
@@ -27,6 +32,7 @@ function makeConnection(overrides: Record<string, Handler> = {}) {
       if (!handler) throw new Error(`unexpected sql: ${sql}`);
       return handler(sql);
     }),
+    transaction: jest.fn(),
     close: jest.fn(),
   };
 }
@@ -81,7 +87,7 @@ describe('openDatabase: success', () => {
     expect(mockOpen).toHaveBeenCalledWith('fitness.db', `x'${KEY}'`);
   });
 
-  it('runs busy_timeout, cipher_version, the sqlite_master read, then WAL, in that order', async () => {
+  it('runs busy_timeout, cipher_version, the sqlite_master read, WAL, then the schema version, in that order', async () => {
     const connection = makeConnection();
     mockOpen.mockReturnValue(connection);
     const db = await openDatabase(KEY);
@@ -90,8 +96,11 @@ describe('openDatabase: success', () => {
       'PRAGMA cipher_version',
       'SELECT count(*) AS count FROM sqlite_master',
       'PRAGMA journal_mode = WAL',
+      'PRAGMA main.user_version',
     ]);
     expect(db.cipherVersion).toBe('4.21.0 community');
+    expect(db.schemaVersion).toBe(LATEST_SCHEMA_VERSION);
+    expect(connection.transaction).not.toHaveBeenCalled();
     expect(db.connection).toBe(connection);
     expect(connection.close).not.toHaveBeenCalled();
   });
@@ -217,5 +226,78 @@ describe('openDatabase: failures', () => {
       const error = await openDatabase(KEY).catch((e: unknown) => e);
       expect(allText(error)).not.toContain(KEY);
     }
+  });
+});
+
+describe('openDatabase: migrations', () => {
+  const files = {
+    databaseSize: () => 4096,
+    copyDatabase: jest.fn(async () => {}),
+    path: (name: string) => `/files/db-backups/${name}`,
+    exists: () => false,
+    size: () => 4096,
+    move: jest.fn(async () => {}),
+    remove: jest.fn(),
+  };
+
+  it('migrates a new database after the encryption checks, and returns its schema version', async () => {
+    // A new database at user_version 0; the transaction fake applies `PRAGMA user_version = N`.
+    const connection = makeConnection();
+    let version = 0;
+    connection.execute.mockImplementation(async (sql: string) => {
+      if (sql === 'PRAGMA main.user_version') return { rows: [{ user_version: version }] };
+      if (sql === 'PRAGMA cipher_version') return { rows: [{ cipher_version: '4.21.0 community' }] };
+      if (sql === 'PRAGMA journal_mode = WAL') return { rows: [{ journal_mode: 'wal' }] };
+      if (sql === 'PRAGMA wal_checkpoint(TRUNCATE)') return { rows: [{ busy: 0, log: 0, checkpointed: 0 }] };
+      if (sql === 'PRAGMA migration_backup.user_version') return { rows: [{ user_version: 0 }] };
+      return { rows: [{}] };
+    });
+    connection.transaction.mockImplementation(async (fn) => {
+      await fn({
+        execute: async (sql: string) => {
+          const m = /^PRAGMA user_version = (\d+)$/.exec(sql);
+          if (m) version = Number(m[1]);
+          return { rows: [] };
+        },
+      });
+    });
+    mockOpen.mockReturnValue(connection);
+    const db = await openDatabase(KEY, { files });
+    expect(db.schemaVersion).toBe(LATEST_SCHEMA_VERSION);
+    const sql = connection.execute.mock.calls.map((call) => call[0]);
+    expect(sql.indexOf('PRAGMA journal_mode = WAL')).toBeLessThan(sql.indexOf('PRAGMA wal_checkpoint(TRUNCATE)'));
+    expect(files.copyDatabase).toHaveBeenCalledWith('fitness.db', 'fitness.db.pre-v1.bak.tmp');
+    expect(connection.transaction).toHaveBeenCalledTimes(LATEST_SCHEMA_VERSION);
+    expect(connection.close).not.toHaveBeenCalled();
+  });
+
+  it('closes and passes DatabaseTooNewError through unchanged', async () => {
+    const connection = makeConnection({
+      'PRAGMA main.user_version': async () => ({ rows: [{ user_version: LATEST_SCHEMA_VERSION + 1 }] }),
+    });
+    mockOpen.mockReturnValue(connection);
+    const error = await openDatabase(KEY, { files }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DatabaseTooNewError);
+    expect((error as DatabaseTooNewError).foundVersion).toBe(LATEST_SCHEMA_VERSION + 1);
+    expect(connection.close).toHaveBeenCalledTimes(1);
+    expect(allText(error)).not.toContain(KEY);
+  });
+
+  it('closes and passes DatabaseMigrationError through unchanged', async () => {
+    const connection = makeConnection({
+      'PRAGMA main.user_version': async () => ({ rows: [{ user_version: 0 }] }),
+      'PRAGMA wal_checkpoint(TRUNCATE)': async () => {
+        throw new Error('disk I/O error');
+      },
+    });
+    mockOpen.mockReturnValue(connection);
+    const error = await openDatabase(KEY, { files }).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(DatabaseMigrationError);
+    expect((error as Error).message).toBe(
+      'Could not back up fitness.db before updating it to schema v1. Nothing was changed.',
+    );
+    expect(connection.close).toHaveBeenCalledTimes(1);
+    expect(connection.transaction).not.toHaveBeenCalled();
+    expect(allText(error)).not.toContain(KEY);
   });
 });

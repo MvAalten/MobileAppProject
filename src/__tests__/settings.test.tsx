@@ -23,23 +23,56 @@ jest.mock("@/db/native", () => ({
   secureRandomBytes: jest.fn(async (count: number) =>
     new Uint8Array(count).fill(0x5a),
   ),
+  // The backup copy before migrating, in memory.
+  databaseFiles: {
+    databaseSize: () => 4096,
+    copyDatabase: jest.fn(async (_from: string, to: string) => {
+      mockFiles.add(to);
+    }),
+    path: (name: string) => `/data/files/db-backups/${name}`,
+    exists: (name: string) => mockFiles.has(name),
+    size: () => 4096,
+    move: jest.fn(async (from: string, to: string) => {
+      mockFiles.delete(from);
+      mockFiles.add(to);
+    }),
+    remove: jest.fn((name: string) => mockFiles.delete(name)),
+  },
 }));
+const mockFiles = new Set<string>();
 
 const mockOpen = openNativeConnection as jest.Mock;
 const mockExists = databaseFileExists as jest.Mock;
 const mockRead = readSecret as jest.Mock;
 const mockWrite = writeSecret as jest.Mock;
 
-function connection(failRead: boolean) {
+function connection(failRead: boolean, schema = { userVersion: 0 }) {
   return {
     execute: jest.fn(async (sql: string) => {
       if (sql === "PRAGMA cipher_version")
         return { rows: [{ cipher_version: "4.21.0 community" }] };
+      if (sql === "PRAGMA main.user_version")
+        return { rows: [{ user_version: schema.userVersion }] };
+      if (sql === "PRAGMA migration_backup.user_version")
+        return { rows: [{ user_version: schema.userVersion }] };
+      if (sql === "PRAGMA wal_checkpoint(TRUNCATE)")
+        return { rows: [{ busy: 0, log: 0, checkpointed: 0 }] };
       if (sql.startsWith("SELECT") && failRead)
         throw new Error("file is not a database");
       if (sql.startsWith("PRAGMA journal_mode"))
         return { rows: [{ journal_mode: "wal" }] };
       return { rows: [{}] };
+    }),
+    transaction: jest.fn(async (fn) => {
+      let staged = schema.userVersion;
+      await fn({
+        execute: async (sql: string) => {
+          const m = /^PRAGMA user_version = (\d+)$/.exec(sql);
+          if (m) staged = Number(m[1]);
+          return { rows: [] };
+        },
+      });
+      schema.userVersion = staged;
     }),
     close: jest.fn(),
   };
@@ -51,6 +84,7 @@ describe("Settings screen (native)", () => {
     mockOpen.mockReset();
     mockExists.mockReset().mockReturnValue(false);
     mockSecrets.clear();
+    mockFiles.clear();
     // The app keeps one connection per run; each test starts a new run.
     forgetDatabaseForTests();
   });
@@ -88,12 +122,13 @@ describe("Settings screen (native)", () => {
     await render(<SettingsScreen />);
     expect(
       await screen.findByText(
-        "Storage: encrypted (SQLCipher 4.21.0 community)",
+        "Storage: encrypted (SQLCipher 4.21.0 community) · schema v1",
       ),
     ).toBeOnTheScreen();
     expect(screen.getByTestId("storage-status")).toHaveTextContent(
-      "Storage: encrypted (SQLCipher 4.21.0 community)",
+      "Storage: encrypted (SQLCipher 4.21.0 community) · schema v1",
     );
+    expect(mockFiles).toEqual(new Set(["fitness.db.pre-v1.bak"]));
     expect(conn.close).not.toHaveBeenCalled();
   });
 
@@ -162,6 +197,34 @@ describe("Settings screen (native)", () => {
       ),
     ).toBeOnTheScreen();
     expect(mockOpen).not.toHaveBeenCalled();
+  });
+
+  it("shows the too-new state, and closes, when the database is from a newer app version", async () => {
+    const conn = connection(false, { userVersion: 9 });
+    mockOpen.mockReturnValue(conn);
+    await render(<SettingsScreen />);
+    expect(
+      await screen.findByText(
+        "Storage: database is from a newer app version (schema v9; this app supports up to v1). Update the app to open it. The file was left unchanged.",
+      ),
+    ).toBeOnTheScreen();
+    expect(conn.transaction).not.toHaveBeenCalled();
+    expect(conn.close).toHaveBeenCalledTimes(1);
+    expect(mockFiles.size).toBe(0);
+  });
+
+  it("shows the migration-failed state when a migration fails", async () => {
+    const conn = connection(false);
+    conn.transaction.mockRejectedValue(new Error("SQLITE_FULL"));
+    mockOpen.mockReturnValue(conn);
+    await render(<SettingsScreen />);
+    expect(
+      await screen.findByText(
+        "Storage: update failed - Could not update fitness.db to schema v1 (app_meta). That step was rolled back, so the database is at schema v0. The backup from before the update was kept.",
+      ),
+    ).toBeOnTheScreen();
+    expect(mockFiles).toEqual(new Set(["fitness.db.pre-v1.bak"]));
+    expect(JSON.stringify(screen.toJSON())).not.toMatch(/x'|[0-9a-f]{64}/);
   });
 
   it("shows an error when the native open throws", async () => {

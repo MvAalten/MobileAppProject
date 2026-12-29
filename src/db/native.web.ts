@@ -2,9 +2,9 @@
  * Web has no encrypted database and no Keystore. Keeping op-sqlite and expo-secure-store
  * out of the web bundle also keeps op-sqlite's optional WebAssembly backend out.
  */
-import type { NativeConnection } from './native';
+import type { DatabaseFiles, NativeConnection } from './native';
 
-export type { NativeConnection, Row } from './native';
+export type { DatabaseFiles, NativeConnection, NativeTransaction, Row, SqlParams } from './native';
 
 /** False on web: there is no encrypted database here. */
 export const isDatabaseAvailable = false;
@@ -18,6 +18,20 @@ export function openNativeConnection(_name: string, _encryptionKey: string): Nat
 export function databaseFileExists(_name: string): boolean {
   return false;
 }
+
+function unavailable(): never {
+  throw new Error(UNAVAILABLE);
+}
+
+export const databaseFiles: DatabaseFiles = {
+  databaseSize: () => 0,
+  copyDatabase: () => Promise.reject(new Error(UNAVAILABLE)),
+  path: unavailable,
+  exists: () => false,
+  size: () => 0,
+  move: () => Promise.reject(new Error(UNAVAILABLE)),
+  remove: unavailable,
+};
 
 export function readSecret(_name: string): Promise<string | null> {
   return Promise.reject(new Error(UNAVAILABLE));

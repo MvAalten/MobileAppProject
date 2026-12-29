@@ -21,8 +21,9 @@ const provider: KeyProvider = { getKey: async () => KEY };
 function fakeDb(version = "4.21.0 community") {
   const close = jest.fn();
   const db: Database = {
-    connection: { execute: jest.fn(), close },
+    connection: { execute: jest.fn(), transaction: jest.fn(), close },
     cipherVersion: version,
+    schemaVersion: 1,
   };
   return { db, close };
 }
@@ -50,6 +51,7 @@ describe("checkStorage", () => {
     await expect(checkStorage(provider, open, true)).resolves.toEqual({
       state: "encrypted",
       cipherVersion: "4.5.7 community",
+      schemaVersion: 1,
     });
     expect(open).toHaveBeenCalledWith(KEY);
     expect(close).not.toHaveBeenCalled();
@@ -76,6 +78,33 @@ describe("checkStorage", () => {
       message:
         "Could not read fitness.db (wrong key, not encrypted, or locked).",
     });
+  });
+
+  it("turns DatabaseTooNewError into the too-new state", async () => {
+    // Same module registry as checkStorage, so instanceof matches.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { DatabaseTooNewError } = require("@/db/errors");
+    const open = jest.fn(async () => {
+      throw new DatabaseTooNewError(4, 1);
+    }) as unknown as jest.MockedFunction<OpenFn>;
+    await expect(checkStorage(provider, open, true)).resolves.toEqual({
+      state: "too-new",
+      foundVersion: 4,
+      supportedVersion: 1,
+    });
+  });
+
+  it("turns DatabaseMigrationError into the migration-failed state with its message", async () => {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const { DatabaseMigrationError } = require("@/db/errors");
+    const message =
+      "Could not update fitness.db to schema v2 (x). That step was rolled back, so the database is at schema v1. The backup from before the update was kept.";
+    const open = jest.fn(async () => {
+      throw new DatabaseMigrationError(message, { cause: new Error(`key ${KEY}`) });
+    }) as unknown as jest.MockedFunction<OpenFn>;
+    const status = await checkStorage(provider, open, true);
+    expect(status).toEqual({ state: "migration-failed", message });
+    expect(JSON.stringify(status)).not.toContain(KEY);
   });
 
   it("turns an error from the provider into the error state, without opening", async () => {
@@ -159,6 +188,7 @@ describe("checkStorage", () => {
     expect(a).toEqual({
       state: "encrypted",
       cipherVersion: "4.21.0 community",
+      schemaVersion: 1,
     });
     expect(b).toBe(a);
     expect(open).toHaveBeenCalledTimes(1);
@@ -188,8 +218,16 @@ describe("formatStorageStatus", () => {
   const cases: [StorageStatus, string][] = [
     [{ state: "checking" }, "Storage: checking…"],
     [
-      { state: "encrypted", cipherVersion: "4.21.0 community" },
-      "Storage: encrypted (SQLCipher 4.21.0 community)",
+      { state: "encrypted", cipherVersion: "4.21.0 community", schemaVersion: 1 },
+      "Storage: encrypted (SQLCipher 4.21.0 community) · schema v1",
+    ],
+    [
+      { state: "too-new", foundVersion: 3, supportedVersion: 1 },
+      "Storage: database is from a newer app version (schema v3; this app supports up to v1). Update the app to open it. The file was left unchanged.",
+    ],
+    [
+      { state: "migration-failed", message: "boom" },
+      "Storage: update failed - boom",
     ],
     [{ state: "unavailable" }, "Storage: not available on web"],
     [

@@ -1,0 +1,15 @@
+/**
+ * Every schema migration, in order. To add one: create `NNNN-<name>.ts` with the next
+ * version number and append it here. Never edit, reorder or remove a migration that has
+ * shipped; `validateMigrations` (and its test) checks that versions run 1, 2, 3, … with
+ * no gaps or duplicates.
+ */
+import { appMeta } from './0001-app-meta';
+import type { Migration } from './types';
+
+export type { Migration } from './types';
+
+export const MIGRATIONS: readonly Migration[] = [appMeta];
+
+/** The schema version this app writes: the version of the last migration. */
+export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

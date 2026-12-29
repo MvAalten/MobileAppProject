@@ -7,7 +7,7 @@
  */
 import { ANDROID_DATABASE_PATH, IOS_LIBRARY_PATH, open } from '@op-engineering/op-sqlite';
 import { getRandomBytesAsync } from 'expo-crypto';
-import { File } from 'expo-file-system';
+import { Directory, File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import { createSecretStore } from '@/platform/secret-store.device';
@@ -17,9 +17,22 @@ export type Row = Record<string, unknown>;
 /** True on Android and iOS; `native.web.ts` exports false. */
 export const isDatabaseAvailable = true;
 
+export type SqlParams = (string | number | null)[];
+
+/** What a migration (or any code inside `NativeConnection.transaction`) can run. */
+export type NativeTransaction = {
+  execute(sql: string, params?: SqlParams): Promise<{ rows: Row[] }>;
+};
+
 /** The part of an op-sqlite connection the app uses. */
 export type NativeConnection = {
-  execute(sql: string, params?: (string | number | null)[]): Promise<{ rows: Row[] }>;
+  execute(sql: string, params?: SqlParams): Promise<{ rows: Row[] }>;
+  /**
+   * op-sqlite's `transaction`: BEGIN, then `fn`, then COMMIT; ROLLBACK and rethrow if `fn`
+   * (or the COMMIT) throws. op-sqlite queues it behind any other transaction or batch on
+   * this connection.
+   */
+  transaction(fn: (tx: NativeTransaction) => Promise<void>): Promise<void>;
   close(): void;
 };
 
@@ -50,6 +63,15 @@ export function openNativeConnection(name: string, encryptionKey: string): Nativ
       const result = await db.execute(sql, params);
       return { rows: result.rows as Row[] };
     },
+    transaction: (fn) =>
+      db.transaction(async (tx) => {
+        await fn({
+          execute: async (sql, params) => {
+            const result = await tx.execute(sql, params);
+            return { rows: result.rows as Row[] };
+          },
+        });
+      }),
     close: () => {
       // Keep it reachable first, so it stays referenced even if close() throws.
       closedConnections.push(db);
@@ -58,18 +80,99 @@ export function openNativeConnection(name: string, encryptionKey: string): Nativ
   };
 }
 
+/** op-sqlite's default folder (Android: `databases/`, iOS: `Library/`), ending in `/`. */
+function databaseFolder(): string {
+  const folder = Platform.OS === 'ios' ? IOS_LIBRARY_PATH : ANDROID_DATABASE_PATH;
+  if (typeof folder !== 'string' || folder === '') {
+    throw new Error('The database folder is unknown.');
+  }
+  return folder.endsWith('/') ? folder : `${folder}/`;
+}
+
+function databaseFile(name: string): File {
+  return new File(`file://${databaseFolder()}`, name);
+}
+
 /**
  * True if `name`, or its `-wal`, `-shm` or `-journal` file, exists in op-sqlite's default folder
  * (Android: `databases/`, iOS: `Library/`). Never creates anything.
  */
 export function databaseFileExists(name: string): boolean {
-  const folder = Platform.OS === 'ios' ? IOS_LIBRARY_PATH : ANDROID_DATABASE_PATH;
-  if (typeof folder !== 'string' || folder === '') {
-    throw new Error('The database folder is unknown.');
-  }
-  const base = `file://${folder.endsWith('/') ? folder : `${folder}/`}`;
+  const base = `file://${databaseFolder()}`;
   return [name, `${name}-wal`, `${name}-shm`, `${name}-journal`].some((file) => new File(base, file).exists);
 }
+
+/** Folder for the pre-migration backups, inside the app's private files folder. */
+const BACKUP_FOLDER_NAME = 'db-backups';
+
+/**
+ * The backup folder (Android: `files/db-backups/`), created if needed.
+ *
+ * Not op-sqlite's `databases/` folder: expo-file-system only grants write access under the
+ * app's `files/` and `cache/` folders. Anywhere else it falls back to `File.canWrite()`, which
+ * is false for a file that does not exist yet, so a copy into `databases/` is refused
+ * (`FilePermissionService` in expo-modules-core). Seen on the emulator.
+ */
+function backupFolder(): Directory {
+  const folder = new Directory(Paths.document, BACKUP_FOLDER_NAME);
+  if (!folder.exists) folder.create({ intermediates: true, idempotent: true });
+  return folder;
+}
+
+function backupFile(name: string): File {
+  return new File(backupFolder(), name);
+}
+
+/** `file:///a/b%20c/x` -> `/a/b c/x`, for SQL such as ATTACH. */
+function toPlainPath(uri: string): string {
+  return decodeURIComponent(uri.replace(/^file:\/\//, ''));
+}
+
+/**
+ * File operations for the pre-migration backup. `migrate` uses them; tests pass an in-memory
+ * fake. Nothing here opens a database. `databaseSize` and `copyDatabase` read the live
+ * database in op-sqlite's folder; every other method works on a file in the backup folder.
+ */
+export type DatabaseFiles = {
+  /** Size in bytes of the database file `databaseName`, 0 if it does not exist. */
+  databaseSize(databaseName: string): number;
+  /** Byte copy of the database file `databaseName` to a new backup file `to`; fails if `to` exists. */
+  copyDatabase(databaseName: string, to: string): Promise<void>;
+  /** Absolute file-system path (no `file://`) of a backup file, for ATTACH. */
+  path(name: string): string;
+  exists(name: string): boolean;
+  /** Size in bytes, 0 if the file does not exist. */
+  size(name: string): number;
+  /** Rename backup `from` to `to`, replacing `to`. */
+  move(from: string, to: string): Promise<void>;
+  /** Delete backup file `name` if it exists. */
+  remove(name: string): void;
+};
+
+/**
+ * expo-file-system on Android copies with `java.nio.file.Files.copy` on an IO thread and
+ * moves with `File.renameTo` (atomic within one folder). See docs/decisions.md, "Ticket:
+ * migration system", for why copying `fitness.db` while it is open is safe here.
+ */
+export const databaseFiles: DatabaseFiles = {
+  databaseSize: (databaseName) => {
+    const file = databaseFile(databaseName);
+    return file.exists ? file.size : 0;
+  },
+  copyDatabase: (databaseName, to) =>
+    databaseFile(databaseName).copy(backupFile(to), { overwrite: false }),
+  path: (name) => toPlainPath(backupFile(name).uri),
+  exists: (name) => backupFile(name).exists,
+  size: (name) => {
+    const file = backupFile(name);
+    return file.exists ? file.size : 0;
+  },
+  move: (from, to) => backupFile(from).move(backupFile(to), { overwrite: true }),
+  remove: (name) => {
+    const file = backupFile(name);
+    if (file.exists) file.delete();
+  },
+};
 
 /**
  * The secret store for the database key (`src/platform/secret-store.device.ts`), service

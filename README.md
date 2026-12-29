@@ -161,9 +161,28 @@ the app needs a development build (`make android`), not Expo Go.
   cannot be read. Delete-all and import are later tickets. To start over on a device: Android Settings →
   Apps → this app → Storage → Clear storage. On the emulator: `adb shell pm clear com.mvaalten.healthapp`.
   Both delete all app data, including the database.
-- Settings shows `Storage: encrypted (SQLCipher <version>)` when it works, the `Storage: key missing - …` line
-  above, `Storage: error - <message>` for other failures, and `Storage: not available on web` in the web build
+- **Schema migrations** (`src/db/migrate.ts`, list in `src/db/migrations/`) run on every open, after the
+  encryption checks and before the connection is handed out. The schema version is `PRAGMA user_version`.
+  - If migrations are pending, `fitness.db` is first checkpointed (`PRAGMA wal_checkpoint(TRUNCATE)`)
+    and byte-copied to `fitness.db.pre-v<target>.bak` in the app-private `files/db-backups/` folder (not
+    `databases/`: expo-file-system can't create files there). The copy is checked by
+    attaching it with the same key before anything changes. Only the newest backup is kept.
+  - Each migration runs in its own transaction, together with `PRAGMA user_version = N`. If one fails, it
+    is rolled back, migrating stops, and the backup is kept.
+  - A database from a newer app version is refused and left unchanged; schemas are never downgraded.
+  - To add a migration: add `src/db/migrations/NNNN-<name>.ts` with the next version number and append
+    it to `MIGRATIONS`. Never change a migration that has shipped.
+  - The reasoning, including why copying the open file is safe, is in `docs/decisions.md`,
+    "Ticket: migration system".
+- Settings shows `Storage: encrypted (SQLCipher <version>) · schema v<N>` when it works, the `Storage: key missing - …` line
+  above, `Storage: database is from a newer app version (…)` for a too-new file, `Storage: update failed - <message>`
+  when a backup or migration step failed, `Storage: error - <message>` for other failures, and `Storage: not available on web` in the web build
   (it reads the shared connection and does not close it).
+- To check the backup on the emulator (it must exist after the first launch and must not start with `SQLite format 3`):
+  ```bash
+  adb shell run-as com.mvaalten.healthapp ls -l databases/ files/db-backups/
+  adb exec-out run-as com.mvaalten.healthapp cat files/db-backups/fitness.db.pre-v1.bak | head -c 16 | xxd
+  ```
 - To check on the emulator that the key is stored encrypted (the `ct` field is Base64 ciphertext, not
   64 hex characters):
   ```bash
