@@ -4,6 +4,8 @@ import * as SecureStore from "expo-secure-store";
 import { createKeystoreKeyProvider, DatabaseKeyError } from "@/db/key-provider";
 import { open as opSqliteOpen } from "@op-engineering/op-sqlite";
 
+import { collectGarbage } from "./helpers/gc";
+
 import {
   databaseFileExists,
   openNativeConnection,
@@ -171,23 +173,6 @@ describe("secret and random helpers", () => {
 describe("openNativeConnection: closed connections stay referenced", () => {
   // closedConnections is private, so this observes it through the garbage collector: a
   // WeakRef to the op-sqlite object must survive a full GC after close() was called.
-  function gcNow(): () => void {
-    const existing = (global as { gc?: () => void }).gc;
-    if (existing) return existing;
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    require("v8").setFlagsFromString("--expose-gc");
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    return require("vm").runInNewContext("gc") as () => void;
-  }
-
-  async function collect() {
-    const gc = gcNow();
-    for (let i = 0; i < 3; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      gc();
-    }
-  }
-
   /**
    * Opens a connection, runs `act` on it, and returns a WeakRef to the op-sqlite object. The
    * object and the connection are only reachable from inside this function, and the mock's
@@ -214,7 +199,7 @@ describe("openNativeConnection: closed connections stay referenced", () => {
 
   it("control: an op-sqlite object that is never closed is collected", async () => {
     const ref = openWeak(() => undefined, () => undefined);
-    await collect();
+    await collectGarbage();
     expect(ref.deref()).toBeUndefined();
   });
 
@@ -223,7 +208,7 @@ describe("openNativeConnection: closed connections stay referenced", () => {
       () => undefined,
       (connection) => connection.close(),
     );
-    await collect();
+    await collectGarbage();
     expect(ref.deref()).toBeDefined();
   });
 
@@ -234,7 +219,16 @@ describe("openNativeConnection: closed connections stay referenced", () => {
       },
       (connection) => expect(() => connection.close()).toThrow("close failed"),
     );
-    await collect();
+    await collectGarbage();
     expect(ref.deref()).toBeDefined();
+  });
+
+  it("execute returns the op-sqlite rows as { rows }, and passes the params through", async () => {
+    const rows = [{ a: 1 }, { a: 2 }];
+    const execute = jest.fn().mockResolvedValue({ rows, rowsAffected: 0, insertId: 7 });
+    (opSqliteOpen as jest.Mock).mockReturnValueOnce({ execute, close: jest.fn() });
+    const connection = openNativeConnection("fitness.db", "k");
+    await expect(connection.execute("SELECT ?", [1])).resolves.toEqual({ rows });
+    expect(execute).toHaveBeenCalledWith("SELECT ?", [1]);
   });
 });
