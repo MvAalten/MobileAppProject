@@ -4,6 +4,7 @@ import { collectGarbage } from "./helpers/gc";
 
 import {
   databaseFileExists,
+  databaseFiles,
   openNativeConnection,
   type NativeConnection,
   readSecret,
@@ -26,6 +27,8 @@ const { open: opSqliteOpen } = jest.requireMock<{ open: jest.Mock }>(
 
 const mockExists = new Map<string, boolean>();
 const mockFileCtor = jest.fn();
+const mockFileOps = jest.fn();
+const mockDirs = new Set<string>();
 let mockPlatform = "android";
 
 const mockPaths: { android: string | undefined; ios: string | undefined } = {
@@ -48,11 +51,40 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: jest.fn(),
 }));
 jest.mock("expo-file-system", () => ({
+  Paths: { document: { uri: "file:///data/user/0/app/files/" } },
+  Directory: class {
+    uri: string;
+    constructor(parent: { uri: string }, name: string) {
+      this.uri = `${parent.uri}${name}/`;
+    }
+    get exists() {
+      return mockDirs.has(this.uri);
+    }
+    create(options: unknown) {
+      mockFileOps("mkdir", this.uri, options);
+      mockDirs.add(this.uri);
+    }
+  },
   File: class {
     exists: boolean;
-    constructor(...parts: string[]) {
-      mockFileCtor(...parts);
-      this.exists = mockExists.get(parts.join("|")) ?? false;
+    size = 4096;
+    id: string;
+    uri: string;
+    constructor(parent: string | { uri: string }, name: string) {
+      const base = typeof parent === "string" ? parent : parent.uri;
+      mockFileCtor(base, name);
+      this.id = `${base}|${name}`;
+      this.uri = `${base}${name}`;
+      this.exists = mockExists.get(this.id) ?? false;
+    }
+    async copy(to: { id: string }, options: unknown) {
+      mockFileOps("copy", this.id, to.id, options);
+    }
+    async move(to: { id: string }, options: unknown) {
+      mockFileOps("move", this.id, to.id, options);
+    }
+    delete() {
+      mockFileOps("delete", this.id);
     }
   },
 }));
@@ -75,6 +107,8 @@ beforeEach(() => {
   mockPaths.ios = "/ios/Library";
   mockExists.clear();
   mockFileCtor.mockClear();
+  mockFileOps.mockClear();
+  mockDirs.clear();
 });
 
 describe("databaseFileExists", () => {
@@ -239,5 +273,107 @@ describe("openNativeConnection: closed connections stay referenced", () => {
     const connection = openNativeConnection("fitness.db", "k");
     await expect(connection.execute("SELECT ?", [1])).resolves.toEqual({ rows });
     expect(execute).toHaveBeenCalledWith("SELECT ?", [1]);
+  });
+});
+
+describe("databaseFiles", () => {
+  const dbDir = "file:///data/databases/";
+  // Under the app's files folder: expo-file-system refuses to create files in databases/.
+  const backupDir = "file:///data/user/0/app/files/db-backups/";
+
+  it("gives plain paths in the backup folder, for ATTACH", () => {
+    expect(databaseFiles.path("fitness.db.pre-v1.bak")).toBe(
+      "/data/user/0/app/files/db-backups/fitness.db.pre-v1.bak",
+    );
+  });
+
+  it("decodes percent-escapes in the path", () => {
+    expect(databaseFiles.path("a%20b")).toBe("/data/user/0/app/files/db-backups/a b");
+  });
+
+  it("creates the backup folder once, idempotently", () => {
+    databaseFiles.exists("x");
+    databaseFiles.exists("y");
+    expect(mockFileOps.mock.calls).toEqual([
+      ["mkdir", backupDir, { intermediates: true, idempotent: true }],
+    ]);
+  });
+
+  it("copies the database into the backup folder without overwriting, and moves with overwriting", async () => {
+    mockDirs.add(backupDir);
+    await databaseFiles.copyDatabase("fitness.db", "b.tmp");
+    await databaseFiles.move("b.tmp", "b");
+    expect(mockFileOps.mock.calls).toEqual([
+      ["copy", `${dbDir}|fitness.db`, `${backupDir}|b.tmp`, { overwrite: false }],
+      ["move", `${backupDir}|b.tmp`, `${backupDir}|b`, { overwrite: true }],
+    ]);
+  });
+
+  it("reads the database size from the op-sqlite folder, 0 if missing", () => {
+    setExisting("fitness.db");
+    expect(databaseFiles.databaseSize("fitness.db")).toBe(4096);
+    expect(databaseFiles.databaseSize("other.db")).toBe(0);
+  });
+
+  it("reports backup existence and size, 0 for a missing file", () => {
+    mockExists.set(`${backupDir}|old.bak`, true);
+    expect(databaseFiles.exists("old.bak")).toBe(true);
+    expect(databaseFiles.size("old.bak")).toBe(4096);
+    expect(databaseFiles.exists("other")).toBe(false);
+    expect(databaseFiles.size("other")).toBe(0);
+  });
+
+  it("removes only a backup file that exists", () => {
+    mockDirs.add(backupDir);
+    mockExists.set(`${backupDir}|old.bak`, true);
+    databaseFiles.remove("old.bak");
+    databaseFiles.remove("missing.bak");
+    expect(mockFileOps.mock.calls).toEqual([["delete", `${backupDir}|old.bak`]]);
+  });
+
+  it("throws if the database folder is unknown", () => {
+    mockPaths.android = "";
+    expect(() => databaseFiles.databaseSize("fitness.db")).toThrow(
+      "The database folder is unknown.",
+    );
+  });
+});
+
+describe("openNativeConnection: transaction", () => {
+  it("runs fn inside op-sqlite's transaction and maps rows", async () => {
+    const txExecute = jest.fn(async () => ({ rows: [{ a: 1 }] }));
+    const db = {
+      execute: jest.fn(),
+      close: jest.fn(),
+      transaction: jest.fn(async (fn: (tx: unknown) => Promise<void>) => {
+        await fn({ execute: txExecute, commit: jest.fn(), rollback: jest.fn() });
+      }),
+    };
+    opSqliteOpen.mockReturnValueOnce(db);
+    const connection = openNativeConnection("fitness.db", "x'00'");
+    let rows: unknown;
+    await connection.transaction(async (tx) => {
+      rows = (await tx.execute("PRAGMA user_version = 1")).rows;
+    });
+    expect(db.transaction).toHaveBeenCalledTimes(1);
+    expect(txExecute).toHaveBeenCalledWith("PRAGMA user_version = 1", undefined);
+    expect(rows).toEqual([{ a: 1 }]);
+  });
+
+  it("rejects when fn throws (op-sqlite rolls back)", async () => {
+    const db = {
+      execute: jest.fn(),
+      close: jest.fn(),
+      transaction: jest.fn(async (fn: (tx: unknown) => Promise<void>) => {
+        await fn({ execute: jest.fn() });
+      }),
+    };
+    opSqliteOpen.mockReturnValueOnce(db);
+    const connection = openNativeConnection("fitness.db", "x'00'");
+    await expect(
+      connection.transaction(async () => {
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
   });
 });

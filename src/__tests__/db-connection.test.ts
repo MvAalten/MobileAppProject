@@ -19,7 +19,11 @@ type FakeDatabase = Database & { connection: { execute: jest.Mock; close: jest.M
 
 /** A Database of the real shape; `connection.close` is there so a test can prove nobody calls it. */
 function makeDatabase(): FakeDatabase {
-  return { connection: { execute: jest.fn(), close: jest.fn() }, cipherVersion: '4' };
+  return {
+    connection: { execute: jest.fn(), transaction: jest.fn(), close: jest.fn() },
+    cipherVersion: '4',
+    schemaVersion: 1,
+  };
 }
 
 /** A typed `open`: a jest.fn that getDatabase accepts without a cast. */

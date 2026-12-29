@@ -464,3 +464,105 @@ Emulator `fitness_api36` (Android 16, x86_64), APKs built from this branch after
   file. Both builds use the same service (`fitness-db`), options and item name, so the same Keystore alias.
 - Web build: not exported in this ticket (checked by import graph only): every `*.device.ts` has a
   `*.device.web.ts` with the same exports (tested), and `native.web.ts` imports no device module.
+
+## Ticket: migration system
+
+### Design
+
+- **The schema version is `PRAGMA user_version`**, which is 0 for a new file. Migrations live in `src/db/migrations/` as an ordered list of `{ version, name, up(tx) }`. `index.ts` lists them, with one file per migration (`NNNN-<name>.ts`). Versions must be 1, 2, 3, … in order. `validateMigrations` checks that, plus unique snake_case names and an `up` function, before anything is read, and a Jest test checks the shipped list. Alternative: a `schema_migrations` table. Rejected: `user_version` is the 4-byte header field at offset 60 (SQLite "Database File Format" §1.3.14 "User version number"), needs no table, and changes in the same transaction as the migration, so there is one source of truth.
+- **Migration 1 creates `app_meta(key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL) STRICT`**, a small key/value table for app-level facts, so the mechanism runs a real statement from the first install. Domain tables come in later tickets. `STRICT` (SQLite 3.37+, we ship 3.54.1) makes a type mistake an error instead of silent coercion.
+- **Migrations run as the last step of `openDatabase`**, after busy_timeout, cipher_version, the `sqlite_master` read and WAL. A migration therefore never runs on a file that has not been proven to be encrypted with this key, and `getDatabase` only hands out the shared connection once the schema is current. On any failure `openDatabase` closes the connection (kept referenced, see "Fix: release crash") and throws; the next `getDatabase` call tries again. Alternative: run `migrate` in `connection.ts` after `open`. Rejected: `openDatabase` already owns "close on failure", and this way every caller of `open` gets a migrated database.
+- **The new errors are subclasses of `DatabaseOpenError`**: `DatabaseTooNewError` (with `foundVersion` and `supportedVersion`) and `DatabaseMigrationError`. All three now live in `src/db/errors.ts`, so `database.ts` and `migrate.ts` don't import each other; `database.ts` re-exports them. `openDatabase` passes them through unchanged instead of wrapping them in "Could not verify encryption". Messages are fixed text plus version numbers and migration names. The key is never in them, and the native error stays in `cause`, as in ticket 4.
+- **A version newer than the app knows is refused.** If `user_version` is above the last migration's version, `DatabaseTooNewError` is thrown before anything is written or copied. There are no down-migrations, and the app never lowers `user_version`. A `user_version` that is not a non-negative integer gives `DatabaseMigrationError`.
+- **One transaction per migration, through op-sqlite's own `transaction()`.** It is exposed as `NativeConnection.transaction`, new in `native.ts`. Inside it run `up(tx)`, then `PRAGMA user_version = N`. op-sqlite runs `BEGIN TRANSACTION`, the body and `COMMIT`. On any throw, including from COMMIT, it runs `ROLLBACK` and rethrows (`node_modules/@op-engineering/op-sqlite/src/functions.ts`, `transaction`). Because `user_version` lives in the header page, setting it is part of the transaction and rolls back with it. Checked with a host SQLite: CREATE TABLE, then `user_version = 1`, then ROLLBACK leaves version 0 and no table.
+  - Alternative: raw `BEGIN`/`COMMIT` through `execute`. Rejected: op-sqlite queues its transactions and batches behind a JS lock, and bypassing that lock would let a later `executeBatch` start inside our transaction.
+  - `PRAGMA` takes no bound parameters, so `N` is interpolated. It is a validated integer from the list.
+- **On failure: roll back, stop, keep the backup.** Migrations that committed before the failing one stay committed, each one whole, so the database is always at an exact version, never half of one. The error says which step failed and which version the database is now at: `Could not update fitness.db to schema v2 (x). That step was rolled back, so the database is at schema v1. The backup from before the update was kept.` After the loop, `user_version` is read again and must equal the target.
+- **Settings states.** `encrypted` now carries `schemaVersion`: `Storage: encrypted (SQLCipher 4.21.0 community) · schema v1`. Two states are new:
+  - `too-new`: `Storage: database is from a newer app version (schema v5; this app supports up to v1). Update the app to open it. The file was left unchanged.`
+  - `migration-failed`: `Storage: update failed - <message>`.
+  The existing `checking`, `unavailable`, `key-missing` and `error` states and texts are unchanged.
+
+### Backup before migrating
+
+- **A backup is made only when migrations are pending.** These steps all run before the first `BEGIN`:
+  1. `PRAGMA wal_checkpoint(TRUNCATE)`. It must return `busy = 0` and `log = checkpointed`, otherwise nothing is migrated. TRUNCATE moves every committed WAL frame into `fitness.db` and truncates the WAL to 0 bytes (SQLite docs, "PRAGMA wal_checkpoint"), so the main file alone is the whole database.
+  2. Byte copy `fitness.db` → `fitness.db.pre-v<target>.bak.tmp` in the app-private backup folder `files/db-backups/` (Android `filesDir`, created if missing). This uses expo-file-system `File.copy`, which on Android is `java.nio.file.Files.copy` on an IO thread (`expo-file-system/android/.../fsops/DestinationSink.kt`). See "Backup folder" below for why it is not `databases/`.
+  3. Check that the copy is not empty and has the same size as `fitness.db`.
+  4. `ATTACH DATABASE ? AS migration_backup` on the same connection, with no KEY clause. Then read `migration_backup.sqlite_master` and `migration_backup.user_version`, which must equal the current version, then `DETACH`.
+     - Without a KEY clause, SQLCipher attaches with the main database's key. In `cpp/sqlcipher/sqlite3.c`, `attachFunc` says: "No key specified. Use the key from URI filename, or if none, use the key from the main database".
+     - So this read proves that the copy is encrypted with the same key. A plaintext file, or one with another key, fails with "file is not a database" (the HMAC check on page 1).
+     - The size check covers the one file ATTACH would accept anyway: an empty one.
+  5. Rename the `.tmp` to `fitness.db.pre-v<target>.bak` with `File.move`, which is `renameTo` inside one folder and atomic. A half-written copy therefore never has the final name. A leftover `.tmp` is deleted before the next copy.
+  If any step fails, the `.tmp` is deleted, `DatabaseMigrationError` "Could not back up fitness.db before updating it to schema vN. Nothing was changed." is thrown, and no migration runs.
+- **The backup is named after the target version** (`pre-v3` is the file as it was before updating to v3). There is one backup per run, even if several migrations are pending.
+- **An existing backup for the same target is kept** if it attaches and its `user_version` is at most the current one.
+  - That only happens after a failed attempt. The database is not handed out until migrations succeed, so no app data was written in between.
+  - The older file is then the state before *any* of these migrations, which is the one we want if an earlier step committed but was wrong.
+  - An unreadable one is replaced.
+- **After success, only the newest backup is kept.** Older `fitness.db.pre-v<1..target-1>.bak` files (and stray `.tmp` files) are deleted; the one just made stays.
+  - Alternative: delete it on success. Rejected: a migration can "succeed" and still transform data wrongly, which is only noticed later. One database-sized file is a cheap safety net, and there is no server copy.
+  - Alternative: keep all of them. Rejected: that grows with every schema change, and each old copy is more personal data at rest.
+- **No backup when nothing is pending**, and then no file is touched: a normal launch costs one `PRAGMA user_version`.
+- **Backup folder: `files/db-backups/`, not `databases/` (fixed after the first emulator run).**
+  - The first version wrote the backup next to `fitness.db` in `databases/`. On the emulator, Settings showed "update failed - Could not back up fitness.db …" on every launch, and no `.bak` or `.tmp` file appeared.
+  - Cause: every expo-file-system copy goes through `FilePermissionService` in expo-modules-core. It grants read and write only under the app's `filesDir` and `cacheDir`. For any other path it falls back to `File.canRead()` / `File.canWrite()`, and `canWrite()` is false for a file that does not exist yet, so the copy to a new `.tmp` in `databases/` is refused. Reading `fitness.db` passes, because it exists and the app can read it.
+  - Fix: backups go in `files/db-backups/`, which is still app-private and still not in Android backup. `DatabaseFiles` now says which folder each call uses: `databaseSize` and `copyDatabase` read the live database in op-sqlite's folder, and everything else works in the backup folder. The ATTACH path is the backup file's plain path (`file://` stripped, percent-escapes decoded).
+  - Alternative: create an empty file first so `canWrite()` is true. Rejected: that relies on a fallback in expo's permission check, and `copy` with `overwrite: false` would then refuse the existing file anyway.
+- **The backup is excluded from Android backup** in the same way as `fitness.db`, because the current rules include only shared preferences (ticket 4).
+- **The delete-all ticket must also delete the `files/db-backups/` folder** (`fitness.db.pre-v*.bak` and any `-wal`, `-shm` or `.tmp` leftovers).
+- **`databaseFileExists` (the key-missing check) ignores backups.** Without `fitness.db` there is nothing to protect, and the backup cannot be read without the old key anyway.
+- **Reading the backup creates no second op-sqlite object.** It is an ATTACH on the shared connection, so the crash-fix rule holds. The attached file is in WAL mode, because it is a byte copy. SQLite removes its `-wal`/`-shm` on DETACH, and `migrate` deletes any leftovers.
+
+### Is copying `fitness.db` safe while the connection is open?
+
+Yes, in this app, for the reasons below. The sources are SQLite's "How To Corrupt An SQLite Database File" (howtocorrupt.html) and the vendored `sqlite3.c` (SQLite 3.54.1 / SQLCipher 4.21.0).
+
+- **Nothing else touches the file during the copy.** howtocorrupt §1.2, "Backup or restore while a transaction is active", says a raw file copy is safe only while no transaction is in progress.
+  - There is one connection per process (`getDatabase`). `migrate` runs inside `openDatabase`, before that connection is handed to anyone.
+  - Every `execute` is awaited, so the op-sqlite worker thread is idle while the copy runs. No statement, transaction or reactive query is in flight.
+  - `fitness.db` is in app-private storage, so no other process opens it (only `run-as` or root while debugging).
+- **The main file is complete.** howtocorrupt §1.4, "Mispairing database files and hot journals", lists copying a database file without its journal (here the `-wal`) as a cause of corruption. The TRUNCATE checkpoint, with `busy = 0`, moves everything into the main file and empties the WAL first, so there is nothing left to pair. The copier reads the checkpointed pages from the same OS page cache, even before they are fsynced.
+- **The POSIX lock caveat was checked and accepted.** Sources: howtocorrupt §2.2, "Posix advisory locks canceled by a separate thread doing close()", and the comment at `sqlite3.c:42031`. Closing *any* file descriptor on a file drops all of the process's `fcntl` locks on it.
+  - The Java copy opens and closes `fitness.db`. In WAL mode the connection keeps a SHARED lock on the database file for as long as it is open (`pager_unlock` in WAL mode only ends the read transaction, `sqlite3.c:61026`). So after the copy the kernel no longer holds that SHARED lock, while SQLite thinks it does.
+  - That lock only protects against *another process*, for example one that would delete the WAL or change the journal mode when it closes. No other process opens this file.
+  - Within the process, SQLite's unix VFS tracks locks in memory per inode (`unixInodeInfo`), so a future second connection in the app still sees them.
+  - The WAL reader/writer locks are on `fitness.db-shm`, which is never copied, so they are not affected.
+  - The page also notes that SQLite 3.51.0 added partial defenses; we ship 3.54.1.
+  - Alternative that avoids the caveat: `VACUUM INTO` or `sqlcipher_export` into an attached file, which write the copy through SQLite (howtocorrupt §1.2 and the backup API page name `VACUUM INTO` and the backup API as safe on a live database). Rejected for this ticket: the plan asks for a byte copy, and a byte copy is the exact file, with nothing re-encoded. It is the fallback if a second process or connection ever appears.
+- **Durability limit.** The copy and the rename are not fsynced (expo-file-system does not do it). If the device loses power right after migrating, the backup could be incomplete while the migration is durable. Accepted: the backup is a safety net for bad migrations, not for power loss, and SQLite's own WAL protects the database itself.
+
+### Tests (migration system)
+
+- **`db-migrate.test.ts`** runs `migrate` against a small model of a connection: tables and `user_version` that only change on COMMIT, an ATTACH that needs the main key, and an in-memory file map. It covers:
+  - migration order, one transaction per migration, and `user_version` set inside it (the fake throws if it is set outside a transaction);
+  - rollback on failure, with earlier versions kept, and a retry that re-runs only the failed step and reuses the backup;
+  - refusing a newer version, with no write and no copy;
+  - the backup steps in order and before the first BEGIN;
+  - no backup and no file operation when nothing is pending, and a second run that does nothing;
+  - only the newest backup kept;
+  - every backup failure stops before migrating and leaves no `.tmp`: a blocked or failing checkpoint, a copy error, a size mismatch, an ATTACH or read failure, a plaintext or other-key copy, and a copy with the wrong version;
+  - a broken migration list rejected before any statement, and bad `user_version` values;
+  - the shipped list being contiguous, with migration 1 creating `app_meta`.
+- **`db-database.test.ts`**: the open order now ends with `PRAGMA main.user_version`. A new database is migrated after the WAL switch. `DatabaseTooNewError` and `DatabaseMigrationError` close the connection and pass through unwrapped, without the key.
+- **`db-storage-status.test.ts` and `settings.test.tsx`**: the encrypted text gains ` · schema v1`, and the new `too-new` and `migration-failed` states are covered. The Settings fake connection now models `user_version` and a transaction, and the mocked `databaseFiles` is in memory.
+- **`db-native.test.ts`** covers `databaseFiles`: the database is read from op-sqlite's folder and copied into `files/db-backups/` without overwriting, the backup folder is created once and idempotently, moves overwrite, removes happen only if the file is present, and ATTACH paths are plain and decoded. It also covers the `transaction` wrapper. **`db-native-web.test.ts`** covers the web stubs.
+
+### Emulator check (migration system)
+
+Emulator `fitness_api36` (Android 16, x86_64), debug build with Metro, run by a script that taps the Settings tab and reads the status line through `uiautomator`.
+
+- **First run: failed, fixed.**
+  - After `pm clear`, Settings showed `Storage: update failed - Could not back up fitness.db before updating it to schema v1. Nothing was changed.`, and showed the same after a relaunch.
+  - `databases/` held only `fitness.db` (4096 bytes, encrypted), with no `.bak` and no `.tmp`. So the failure path behaved as designed: nothing was migrated and nothing was left behind.
+  - The cause was the write-permission check in expo-file-system (see "Backup folder" above). It was fixed by moving backups to `files/db-backups/`.
+- **Fresh launch after `pm clear`, with the fix:**
+  - Settings shows `Storage: encrypted (SQLCipher 4.21.0 community) · schema v1`, so `user_version` is 1, read in the app.
+  - `files/db-backups/fitness.db.pre-v1.bak` exists, has 4096 bytes (the same as `fitness.db` after the checkpoint), and has no `-wal`/`-shm` left next to it.
+- **The backup is encrypted with the same key.**
+  - Its first 16 bytes are not `SQLite format 3`, and all 256 byte values occur in it, as expected for encrypted pages.
+  - It is the file that passed the in-app ATTACH check with the main key, which is what proves it is readable with the same key.
+  - `fitness.db` is encrypted too: random header, and the text `app_meta` does not occur in the file.
+- **A relaunch does not migrate or back up again.** After a force-stop and relaunch, the backup's SHA-1 (`f3d6dae6…`) and mtime are unchanged, and logcat has no `FATAL` or `SIGABRT` lines.
+  - The script did not capture the status text on the relaunch, so on the relaunch "schema v1" is shown by the unchanged files, not by a second reading of the screen.
+- **`make release-smoke`** with the release APK rebuilt after the backup-folder fix: **20/20 launches passed**. That is 10 fresh launches (the first with no data, so it migrated and made the backup) and 10 over the existing data, with no crash and no fatal lines in logcat.

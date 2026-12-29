@@ -1,5 +1,9 @@
+import { DatabaseOpenError } from './errors';
 import { toSqlCipherRawKey } from './key';
+import { migrate, type MigrateOptions } from './migrate';
 import { openNativeConnection, type NativeConnection } from './native';
+
+export { DatabaseMigrationError, DatabaseOpenError, DatabaseTooNewError } from './errors';
 
 /** File name of the app database, in the app's private storage. */
 export const DATABASE_NAME = 'fitness.db';
@@ -8,26 +12,23 @@ export type Database = {
   connection: NativeConnection;
   /** `PRAGMA cipher_version`, for example "4.21.0 community". */
   cipherVersion: string;
+  /** `PRAGMA user_version` after migrating: the newest schema the app knows. */
+  schemaVersion: number;
 };
-
-/** Thrown when the database cannot be opened as an encrypted SQLCipher database. */
-export class DatabaseOpenError extends Error {
-  constructor(message: string, options?: { cause?: unknown }) {
-    super(message, options);
-    this.name = 'DatabaseOpenError';
-  }
-}
 
 /**
  * Open or create `fitness.db`, encrypted with `key` (64 hex characters, used as a
  * raw SQLCipher key). Then, in order: set a 5 s busy timeout, check that SQLCipher
  * reports a `cipher_version`, read `sqlite_master` (fails with a wrong key or a
- * plaintext file) and switch to WAL. A plaintext `fitness.db` is rejected, never
+ * plaintext file), switch to WAL, and run the schema migrations (`migrate.ts`: backup
+ * copy first, one transaction per migration). A plaintext `fitness.db` is rejected, never
  * migrated or deleted. If any step fails, the connection is closed and a
- * DatabaseOpenError is thrown. There is no fallback to an unencrypted database.
+ * DatabaseOpenError (or its subclass DatabaseTooNewError or DatabaseMigrationError) is
+ * thrown. There is no fallback to an unencrypted database.
  * The app opens through `getDatabase` (connection.ts), which calls this once per run.
+ * `migrations` is for tests; the app always uses the default options.
  */
-export async function openDatabase(key: string): Promise<Database> {
+export async function openDatabase(key: string, migrations: MigrateOptions = {}): Promise<Database> {
   let rawKey: string;
   try {
     rawKey = toSqlCipherRawKey(key);
@@ -74,7 +75,11 @@ export async function openDatabase(key: string): Promise<Database> {
       );
     }
 
-    return { connection, cipherVersion: cipherVersion.trim() };
+    // Last, after the file is proven to be encrypted with this key: bring the schema up to
+    // date. Throws DatabaseTooNewError or DatabaseMigrationError (both DatabaseOpenErrors).
+    const { schemaVersion } = await migrate(connection, DATABASE_NAME, migrations);
+
+    return { connection, cipherVersion: cipherVersion.trim(), schemaVersion };
   } catch (error) {
     safeClose(connection);
     if (error instanceof DatabaseOpenError) throw error;
