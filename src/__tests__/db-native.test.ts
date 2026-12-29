@@ -2,8 +2,14 @@ import { getRandomBytesAsync } from "expo-crypto";
 import * as SecureStore from "expo-secure-store";
 
 import { createKeystoreKeyProvider, DatabaseKeyError } from "@/db/key-provider";
+import { open as opSqliteOpen } from "@op-engineering/op-sqlite";
+
+import { collectGarbage } from "./helpers/gc";
+
 import {
   databaseFileExists,
+  openNativeConnection,
+  type NativeConnection,
   readSecret,
   secureRandomBytes,
   writeSecret,
@@ -161,5 +167,68 @@ describe("secret and random helpers", () => {
     (getRandomBytesAsync as jest.Mock).mockResolvedValue(bytes);
     await expect(secureRandomBytes(32)).resolves.toBe(bytes);
     expect(getRandomBytesAsync).toHaveBeenCalledWith(32);
+  });
+});
+
+describe("openNativeConnection: closed connections stay referenced", () => {
+  // closedConnections is private, so this observes it through the garbage collector: a
+  // WeakRef to the op-sqlite object must survive a full GC after close() was called.
+  /**
+   * Opens a connection, runs `act` on it, and returns a WeakRef to the op-sqlite object. The
+   * object and the connection are only reachable from inside this function, and the mock's
+   * call records are reset, because jest.fn keeps the objects it returned.
+   */
+  function openWeak(close: () => void, act: (connection: NativeConnection) => void) {
+    // Plain functions, not jest.fn: a mock records `this` (the object) in mock.contexts.
+    const db = { execute: () => undefined, close };
+    (opSqliteOpen as jest.Mock).mockImplementationOnce(() => db);
+    const connection = openNativeConnection("fitness.db", "k");
+    (opSqliteOpen as jest.Mock).mockReset();
+    const ref = new WeakRef(db);
+    act(connection);
+    return ref;
+  }
+
+  it("passes the name and key to op-sqlite and closes the object once", () => {
+    const db = { execute: jest.fn(), close: jest.fn() };
+    (opSqliteOpen as jest.Mock).mockReturnValueOnce(db);
+    openNativeConnection("fitness.db", "key").close();
+    expect(opSqliteOpen).toHaveBeenCalledWith({ name: "fitness.db", encryptionKey: "key" });
+    expect(db.close).toHaveBeenCalledTimes(1);
+  });
+
+  it("control: an op-sqlite object that is never closed is collected", async () => {
+    const ref = openWeak(() => undefined, () => undefined);
+    await collectGarbage();
+    expect(ref.deref()).toBeUndefined();
+  });
+
+  it("keeps the object referenced after close()", async () => {
+    const ref = openWeak(
+      () => undefined,
+      (connection) => connection.close(),
+    );
+    await collectGarbage();
+    expect(ref.deref()).toBeDefined();
+  });
+
+  it("keeps the object referenced when close() throws, and rethrows", async () => {
+    const ref = openWeak(
+      () => {
+        throw new Error("close failed");
+      },
+      (connection) => expect(() => connection.close()).toThrow("close failed"),
+    );
+    await collectGarbage();
+    expect(ref.deref()).toBeDefined();
+  });
+
+  it("execute returns the op-sqlite rows as { rows }, and passes the params through", async () => {
+    const rows = [{ a: 1 }, { a: 2 }];
+    const execute = jest.fn().mockResolvedValue({ rows, rowsAffected: 0, insertId: 7 });
+    (opSqliteOpen as jest.Mock).mockReturnValueOnce({ execute, close: jest.fn() });
+    const connection = openNativeConnection("fitness.db", "k");
+    await expect(connection.execute("SELECT ?", [1])).resolves.toEqual({ rows });
+    expect(execute).toHaveBeenCalledWith("SELECT ?", [1]);
   });
 });

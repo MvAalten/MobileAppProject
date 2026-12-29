@@ -180,3 +180,108 @@ Small choices made while building tickets, each with the alternative and the rea
 - Merged manifest (debug and release APK): `android:allowBackup="true"`, `android:fullBackupContent="@xml/secure_store_backup_rules"`, `android:dataExtractionRules="@xml/secure_store_data_extraction_rules"`; both XML files are in the APK with the include/exclude rules above. Not checked: an actual `bmgr` backup run (it needs a backup transport switched on in the emulator). That the `path="SecureStore"` exclude matches `SecureStore.xml` relies on Android's documented handling of `sharedpref` paths (it adds `.xml`), not on an observed backup.
 - The release APK, installed over the debug build (same signing key, data kept), shows `Storage: encrypted (SQLCipher 4.21.0 community)`: release builds read the same Keystore key, no dev key involved.
 - Release APK, `aapt dump permissions`: no INTERNET or other network permission. Remaining: `READ_EXTERNAL_STORAGE`/`WRITE_EXTERNAL_STORAGE` (maxSdk 32), `SYSTEM_ALERT_WINDOW`, `VIBRATE` (all from the Expo template's main manifest, unchanged) and the app's own `DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION`. `USE_BIOMETRIC`/`USE_FINGERPRINT` appeared in the first release build and are now blocked (see above). No dangerous permission was added.
+
+## Fix: release crash on startup (op-sqlite worker thread)
+
+### Cause
+
+- **Symptom.** The release APK aborted about 1 s after most cold starts with `[op-sqlite] WorkerThread::shutdown() called from its own thread: Resource deadlock would occur` and `Fatal signal 6 (SIGABRT) … (mqt_v_js)`. Only the first launch on fresh data survived. The debug build did not crash.
+- **Evidence: the tombstone, not only the source.** `adb root` plus `/data/tombstones/tombstone_0[1-6]` all show the same backtrace. We symbolized it with the unstripped `libop-sqlite.so` from `android/app/build/intermediates/merged_native_libs/release/`, and it reads: `std::terminate` ← `WorkerThread::~WorkerThread()` (OPWorkerThread.cpp:15) ← `~shared_ptr<WorkerThread>` ← `promisify(...)::$_0::~$_0()` (OPUtils.cpp:433, the Promise executor host function that captures `worker_thread`) ← `std::function::destroy_deallocate` ← four `libhermesvm.so` frames ← `__pthread_start`.
+- **The crashing thread is not the worker thread.** Its start routine is in `libhermesvm.so`, so Hermes created it. It is named `mqt_v_js` because threads inherit the name of the thread that spawns them, here the JS thread. Hermes finalizes the executor host function there and drops the last `shared_ptr<WorkerThread>`.
+- **The suspected cause was only partly right.** A `promisify` task does not hold a `shared_ptr` to the worker: its lambda captures `this` raw, as the comment in `OPWorkerThread.hpp` says. Also, `close()` already calls `worker_thread->shutdown()` on the JS thread (OPDatabase.cpp:366), and that drains the queue and joins the worker. So the timing of `close()` relative to the last `execute` does not matter.
+- **What does matter is that `shutdown()` checks the thread id before `call_once`** (OPWorkerThread.cpp:18-23). After `close()` has joined the worker, `thread_id` still holds the dead thread's id.
+  - On bionic, `std::thread::id` is the `pthread_t`. That is the address of `pthread_internal_t` inside the thread's mmap'd stack/TLS block, and the join frees that block. A thread that Hermes starts after the join can therefore get the same `pthread_t`.
+  - When Hermes finalizes the last executor, or the `OPDatabase` NativeState, on that thread, `~WorkerThread` → `shutdown()` sees a matching id and throws, even though shutdown already ran. The destructor is `noexcept`, so the result is `std::terminate`.
+  - The id reuse is an inference: the tombstone cannot show the old worker's `pthread_t`. It is the only way the check can match on a thread that Hermes created.
+- **Not explained:** why the first launch on fresh data and the debug build survive. Most likely the thread and GC timing differs (key generation, the dev bundle, Hermes debug settings). Not investigated further.
+
+### Decision
+
+- **One shared connection per app run** (`src/db/connection.ts`, `getDatabase(provider, open)`). This was already a planned follow-up in ticket 4.
+  - The first call gets the key and runs `openDatabase` with all its checks. Every concurrent or later call gets the same promise, and the connection is never closed.
+  - If the key or the open fails, the promise rejects for everyone sharing it and is cleared, so the next call tries again. Key-missing therefore stays key-missing until the data is cleared.
+  - `checkStorage` uses `getDatabase` and does not close. `closeDatabase` was removed: the app has no caller, and a closed shared connection would break every later caller.
+  - A connection that stays referenced keeps its worker thread alive. Live threads never share an id, so no destructor can match it.
+- **Every remaining close keeps the op-sqlite object reachable** (`native.ts`, `closedConnections`).
+  - The only close left is `safeClose` on `openDatabase`'s failure path. `NativeConnection.close` first pushes the op-sqlite `DB` object onto a module-level array, then calls `db.close()`.
+  - The `DB` object returned by `open()` keeps the native object, and with it its NativeState, reachable (read from source). Precisely:
+    - Only the JS closures over `db` inside `enhanceDB` in `src/functions.ts` (`closeAsync`, `executeBatch`, `transaction`, …) do this.
+    - The methods copied over from the native object (`execute`, `close`, …) are `HFN(this)` host functions that hold only a raw `OPDatabase*`, so they keep nothing alive.
+    - A future op-sqlite refactor that drops these closures would silently bring the crash back. Re-run `make release-smoke` on every op-sqlite upgrade.
+  - `OPDatabase::worker_thread` is therefore never released, so `~WorkerThread` never runs during the process. Executors that are finalized only decrement the refcount.
+  - `~OPDatabase` is never reached either. If it were, `invalidate()` would return early, because `close()` sets `invalidated` (OPDatabase.cpp:353-354 and 885-888, read from source). Only the member destructors would then run, which includes the `shared_ptr<WorkerThread>`.
+  - Leak size: one `OPDatabase` plus one joined `WorkerThread` object per failed open attempt, until the process ends. No OS thread is left (it was joined), and no file handle (`opsqlite_close` ran in `close()`).
+- **The suggestion "close only after the worker drained (awaited execute + `setTimeout 0`)" was not used.** It would not help: `close()` already drains and joins. The crash happens later, when Hermes destroys the `WorkerThread`, on a thread we do not control.
+- **Kept from tickets 3 and 4:**
+  - the open order (busy_timeout, cipher_version, `sqlite_master`, WAL) and every check, unchanged in `openDatabase`;
+  - closing the connection and throwing `DatabaseOpenError` on any failed check;
+  - no plaintext fallback;
+  - the neutral error messages, with no key in any message;
+  - the key-missing state, which opens nothing;
+  - `unavailable` on web, which `checkStorage` returns before `getDatabase` is called.
+- **`forgetDatabaseForTests()`** in `connection.ts` simulates an app restart in `settings.test.tsx`. It is not exported from `@/db`, and it keeps the forgotten connection referenced too. We tried a full `jest.resetModules()` per test instead, but `@testing-library/react-native` registers hooks when it is imported, so it cannot be required inside a test.
+
+### Tests
+
+- **`src/__tests__/db-connection.test.ts`** covers `getDatabase`:
+  - concurrent calls share one in-flight open (one key lookup, one `open`, the same object);
+  - a failed open, or a failed key lookup, rejects every sharing caller and clears the state, so the next call retries from the start and can succeed;
+  - key-missing opens nothing and asks again on the next call;
+  - after success, later calls reuse the connection and never call `open` or the provider, even with a different provider or `open` argument (documented behaviour);
+  - `forgetDatabaseForTests` makes the next call open again, and the forgotten connection stays referenced (checked with a `WeakRef` and a forced GC). A control case, "a connection that was never shared is collected", shows that check can fail. Calling it with nothing shared does nothing and does not throw;
+  - a failed key lookup with two concurrent callers rejects both with the same error (one key lookup, no `open`), and the next call retries;
+  - the `shared === attempt` guard: call, forget while that open is pending, call again, then let the first attempt reject. The newer attempt stays shared and no third open happens;
+  - `close` is never called on the shared connection, through reuse, concurrency, failure or forgetting.
+- **`closedConnections` in `native.ts`** is checked through behaviour, so no test-only accessor was added. In `db-native.test.ts`, with op-sqlite mocked, a `WeakRef` to the op-sqlite object must survive a forced GC after `close()`, also when `db.close()` throws (the error is rethrown). A control case shows that an object that is never closed is collected, so the check can fail. A further test checks that `openNativeConnection().execute` returns only `{ rows }` and passes the SQL and params through.
+- **GC helper `src/__tests__/helpers/gc.ts`** (used by `db-connection.test.ts` and `db-native.test.ts`; Jest ignores it because `testMatch` is `src/**/*.test.ts?(x)`). `collectGarbage()` turns on `gc()` through `v8.setFlagsFromString('--expose-gc')` and `vm.runInNewContext('gc')`, so Jest needs no flag, and runs three full GCs with a macrotask (`setTimeout 0`) between them so `WeakRef` targets can be released.
+- **`src/__tests__/db-barrel.test.ts`** asserts that `@/db` does not export `openDatabase`, `forgetDatabaseForTests` or `closeDatabase`, and still exports `getDatabase`.
+
+### Release smoke check
+
+- **`scripts/release-smoke.js` (`make release-smoke`).** It finds the SDK through the helpers that `scripts/android.js` now exports (`findSdk`, `tools`, `sdkEnv`, `runningEmulator`), takes the package id from `app.json` and the launcher activity from `cmd package resolve-activity`. It runs two rounds:
+  - **fresh:** `adb uninstall`, then `install`, then N launches;
+  - **existing:** `install -r` over that data, then N more launches.
+- **Before each launch** it runs `am force-stop` and `logcat -c`, then `am start -W`.
+- **A launch fails** if after `--wait` seconds (default 6) the pid is gone or has changed, or if logcat (main, system, crash) has a fatal line for the app's pid or package.
+- **Not in `make check` or CI**, because it needs an emulator. It deletes the app's data on the emulator.
+- **Synchronous waits use `Atomics.wait`**, so no shell `sleep` is needed and it runs on Windows.
+
+### Results (emulator `fitness_api36`, Android 16 x86_64)
+
+- **Before the fix**, with the release build of this branch: `make release-smoke` (10 + 10 launches) gave **1/20 passed**. Only "fresh #1 (no data)" survived; all 19 others hit the SIGABRT above.
+- **After the fix**, release rebuilt with `npx expo prebuild --platform android --no-install` (no tracked changes) and `./gradlew assembleRelease`:
+  - `make release-smoke LAUNCHES=20` gave **40/40 passed** (20 fresh, the first of them with no data, then 20 over existing data).
+  - Settings in the release build showed `Storage: encrypted (SQLCipher 4.21.0 community)` and the app was still alive 15 s later.
+  - Key-missing in release: we removed `shared_prefs/SecureStore.xml` as root, because a release build has no `run-as`, and kept `fitness.db`. Settings showed the key-missing text, no new key was written, the database files were unchanged, and there was no crash.
+- **Debug build** (Metro and `adb reverse`): fresh data gave encrypted, relaunching with existing data gave encrypted, and after `run-as … rm shared_prefs/SecureStore.xml` Settings showed key-missing. No fatal lines in logcat.
+
+### Alternatives
+
+- **Patch op-sqlite** (`patch-package`), so that `shutdown()` returns early once it has joined and `~WorkerThread` never throws. Rejected for now: op-sqlite is pinned and guarded on purpose, the repo has no patch setup, and the JS workaround is enough while the app keeps one connection. An upstream report is drafted instead.
+- **Never close, even on a failed open, and keep the failed connection open.** Rejected: it keeps a handle (and possibly a lock) on `fitness.db` that a retry would compete with. Closing and keeping the object referenced releases the SQLite handle and still never destroys the `WorkerThread`.
+- **Downgrade op-sqlite.** Rejected: it changes the SQLCipher/OpenSSL code (ticket 3 pinning rule), and we did not check that older versions are free of the problem.
+
+### Limits
+
+- The workaround depends on op-sqlite 19.0.8 internals: `close()` joins the worker, and the `enhanceDB` closures keep the native object reachable (see above). Re-check both, and run `make release-smoke`, on every op-sqlite upgrade.
+- **JS runtime teardown** (a dev reload, or anything else that destroys the JS context):
+  - The healthy shared connection is closed cleanly. The runtime destroys its NativeState, and `~OPDatabase` → `invalidate()` interrupts, drains and joins the still-live worker before closing the handle (OPSqlite.cpp:29-39, OPDatabase.cpp:885-918, read from source).
+  - The leaked failed-open objects are destroyed at teardown too, and their `~WorkerThread` runs the id check against a dead worker. That is only safe if it runs on a thread created before the worker, which is expected to be the JS thread that tears down the runtime. This is unverified.
+  - A release build has no reloads, so this only matters in development.
+- Never let a `DB` object from op-sqlite become unreachable, closed or not. That rule now applies to any future code that opens a second database (for example import or export).
+
+### Review round 1 (crash fix)
+
+- **Failed-open path checked on the emulator.** This path is where `closedConnections` matters.
+  - Setup: we launched the release build once to create the key and database. Then, as root, we replaced `fitness.db` with a plaintext SQLite file (owner, mode and SELinux label restored with `restorecon`), deleted `-wal` and `-shm`, and kept `SecureStore.xml`.
+  - 10 release launches. Each one opened Settings, which showed `Storage: error - Could not read fitness.db (wrong key, not encrypted, or locked).` The process stayed alive, and logcat had no `Fatal signal`/`SIGABRT`/`FATAL EXCEPTION`/uncaught-exception line.
+  - The plaintext file was left unchanged and no new key was written. We ran `adb unroot` afterwards.
+- **`release-smoke.js` hardened:**
+  - It prints `WARNING: uninstalling <pkg> on <serial>: ALL app data (database, key) will be deleted` before the uninstall, and `--keep-data` skips the fresh round.
+  - The pid in a log line must match exactly: the threadtime pid column, or the libc `pid N (` form as a whole word. pid 123 no longer matches 1234.
+  - After `am start -W` it waits about 2 s for the process ("process not found after start").
+  - It checks that `dumpsys activity activities` shows one of the app's activities resumed or focused ("app not in the foreground").
+  - Missing prerequisites (APK, SDK, adb, emulator, app.json, bad arguments) all exit 2, and adb is checked before the emulator lookup. A failed launch exits 1, and an adb spawn error (`r.error`, for example ENOENT) is reported.
+  - Known limit: a launch stuck on the splash screen, or an ANR dialog that has not appeared yet, still passes.
+- **Tests:** `parseArgs` returns `{ error }` instead of exiting. `scripts/release-smoke.test.js` (`node:test`, 20 tests) covers `crashLines` (SIGABRT, FATAL EXCEPTION by pid, uncaught C++ exception, debuggerd by package, other apps ignored, pid prefix, CRLF), `inForeground` and `parseArgs`. It runs as `make test-release-smoke` and `npm run test:release-smoke`, and is part of `make test`/`make check` and `npm run check`.
+- **`openDatabase` is no longer exported from `@/db`**, so app code has to go through `getDatabase`. Tests import it from `@/db/database`.

@@ -12,6 +12,11 @@
 #   make android    start the emulator, build + install the app, start Metro
 #   make emulator   only start the emulator (and wait until it has booted)
 #   make avd        create the emulator once (AVD=fitness_api36)
+#   make release-smoke  install the release APK on the running emulator and launch it
+#                   2 x LAUNCHES times (default 10); fails on a crash.
+#                   WARNING: uninstalling <pkg> on <serial>: ALL app data (database, key) will be deleted
+#                   (node scripts/release-smoke.js --keep-data skips the fresh round and keeps the data)
+#                   APK=path/to.apk to test another APK. Not part of make check (needs an emulator).
 #
 #   make wifi PHONE=192.168.2.14   also adb-connect that phone and auto-open Expo Go
 #   make PORT=8082                 use another Metro port
@@ -22,11 +27,12 @@
 #   make lint       ESLint (app) + ruff (tools/)
 #   make format     ruff format + autofix for Python
 #   make typecheck  tsc --noEmit
-#   make test       all tests: test-py + test-deps + test-release-manifest + test-op-sqlite + test-js
+#   make test       all tests: test-py + test-deps + test-release-manifest + test-op-sqlite + test-release-smoke + test-js
 #   make test-py    pytest for tools/
 #   make test-deps  node --test for scripts/check-deps.js
 #   make test-release-manifest  node --test for the release-manifest plugin and guard
 #   make test-op-sqlite  node --test for the op-sqlite guard
+#   make test-release-smoke  node --test for the release smoke script (no emulator needed)
 #   make test-js    Jest for the app (src/)
 #   make deps       license + banned-package check of production dependencies
 #   make release-manifest  release builds must not get network permissions (config plugin guard)
@@ -38,6 +44,9 @@
 PORT ?= 8081
 export PORT
 export PHONE
+
+LAUNCHES ?= 10
+APK ?= android/app/build/outputs/apk/release/app-release.apk
 
 ifeq ($(OS),Windows_NT)
   PYTHON ?= python
@@ -55,14 +64,15 @@ NODE_STAMP := node_modules/.package-lock.json
 
 .DEFAULT_GOAL := start
 .NOTPARALLEL:
-.PHONY: help start usb wifi tunnel web android emulator avd install setup venv \
-        check lint lint-js lint-py format typecheck test test-py test-deps test-release-manifest test-op-sqlite test-js deps release-manifest op-sqlite doctor
+.PHONY: help start usb wifi tunnel web android emulator avd release-smoke install setup venv \
+        check lint lint-js lint-py format typecheck test test-py test-deps test-release-manifest test-op-sqlite test-release-smoke test-js deps release-manifest op-sqlite doctor
 
 help:
 	@echo Run:     make [start] / usb / wifi / tunnel / web
-	@echo Android: make android / emulator / avd
+	@echo Android: make android / emulator / avd / release-smoke
+	@echo "release-smoke WARNING: uninstalling <pkg> on <serial>: ALL app data (database, key) will be deleted"
 	@echo Setup:   make setup
-	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / test-py / test-deps / test-release-manifest / test-op-sqlite / test-js / deps / release-manifest / op-sqlite / doctor
+	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / test-py / test-deps / test-release-manifest / test-op-sqlite / test-release-smoke / test-js / deps / release-manifest / op-sqlite / doctor
 
 # ---- run --------------------------------------------------------------
 
@@ -89,6 +99,9 @@ emulator:
 
 avd:
 	node scripts/android.js avd
+
+release-smoke:
+	node scripts/release-smoke.js --apk "$(APK)" --launches $(LAUNCHES)
 
 # ---- setup ------------------------------------------------------------
 
@@ -127,7 +140,7 @@ format: $(RUFF)
 typecheck: $(NODE_STAMP)
 	npx tsc --noEmit
 
-test: test-py test-deps test-release-manifest test-op-sqlite test-js
+test: test-py test-deps test-release-manifest test-op-sqlite test-release-smoke test-js
 
 test-py: $(RUFF)
 	$(VENV_PY) -m pytest
@@ -140,6 +153,9 @@ test-release-manifest: $(NODE_STAMP)
 
 test-op-sqlite:
 	node --test scripts/check-op-sqlite.test.js
+
+test-release-smoke:
+	node --test scripts/release-smoke.test.js
 
 test-js: $(NODE_STAMP)
 	npx jest

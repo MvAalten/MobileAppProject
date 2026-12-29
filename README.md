@@ -15,18 +15,19 @@ Needs Node, Python 3.12+ and GNU make. On Windows, install make with
 | `make usb` / `make wifi` / `make tunnel` / `make web` | Pick a connection mode |
 | `make android` | Start the emulator, build + install the dev build, start Metro; see [Android emulator](#android-emulator) |
 | `make emulator` / `make avd` | Only start the emulator / only create it |
+| `make release-smoke` | Install the release APK on the running emulator and launch it repeatedly; fails on a crash. **Deletes ALL app data (database, key) on the emulator.** Not part of `make check`; see [Release smoke check](#release-smoke-check) |
 | `make check` | Lint + typecheck + tests + deps + release-manifest + op-sqlite: run before every commit |
 | `make lint` | ESLint for the app, ruff for `tools/` |
 | `make format` | ruff autofix + format for Python |
 | `make typecheck` | `tsc --noEmit` |
-| `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-release-manifest` (`node --test` for the no-network plugin and its guard), `test-js` (Jest for the app in `src/`) |
-| `make test-py` / `make test-deps` / `make test-release-manifest` / `make test-op-sqlite` / `make test-js` | Run one of the five suites |
+| `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-release-manifest` (`node --test` for the no-network plugin and its guard), `test-op-sqlite`, `test-release-smoke` (`node --test` for the op-sqlite guard and the smoke script), `test-js` (Jest for the app in `src/`) |
+| `make test-py` / `make test-deps` / `make test-release-manifest` / `make test-op-sqlite` / `make test-release-smoke` / `make test-js` | Run one of the six suites |
 | `make deps` | Fail if a production dependency has a non-open-source license or is banned (Google/Firebase, telemetry, `expo-updates`); see `scripts/check-deps.js` |
 | `make release-manifest` | Fail if release builds could get network permissions; see [No network in release builds](#no-network-in-release-builds) |
 | `make op-sqlite` | Fail unless op-sqlite is pinned and built with SQLCipher only; see [Encrypted database](#encrypted-database) |
 | `make doctor` | `expo-doctor` |
 
-No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm run check:op-sqlite`, `npm test` (Jest), `npm run test:deps`, `npm run test:release-manifest`, `npm run test:op-sqlite`, etc. `npm run check` runs lint, typecheck, Jest, the script tests, the deps guard, the release-manifest guard and the op-sqlite guard, but not the Python tests (use `make check` for those).
+No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm run check:op-sqlite`, `npm test` (Jest), `npm run test:deps`, `npm run test:release-manifest`, `npm run test:op-sqlite`, `npm run test:release-smoke`, etc. `npm run check` runs lint, typecheck, Jest, the script tests, the deps guard, the release-manifest guard and the op-sqlite guard, but not the Python tests (use `make check` for those).
 
 CI runs `make check` on Linux and Windows for every pull request (`.github/workflows/check.yml`).
 
@@ -103,6 +104,12 @@ the app needs a development build (`make android`), not Expo Go.
   read. It throws `DatabaseOpenError` otherwise; it never falls back to an unencrypted database.
   Only `src/db/native.ts` imports op-sqlite, expo-secure-store, expo-crypto and expo-file-system, so
   tests mock that one file.
+- **One connection per app run.** `getDatabase()` (`src/db/connection.ts`) gets the key and calls
+  `openDatabase` on the first call; every later or concurrent call shares that connection, which stays
+  open until the process ends. If opening fails, the next call tries again. The app never closes a
+  working connection: with op-sqlite 19.0.8 a closed connection could crash a release build later
+  (SIGABRT from `WorkerThread::shutdown()`), so a connection that fails its checks is closed but kept
+  referenced. See `docs/decisions.md`, "Fix: release crash on startup".
 - **The key lives in the Android Keystore.** On first launch `src/db/key-provider.ts` takes 32 bytes
   from the platform CSPRNG (`expo-crypto` `getRandomBytesAsync`, Android `SecureRandom`) and stores them as
   64 hex characters with [`expo-secure-store`](https://docs.expo.dev/versions/v58.0.0/sdk/securestore/)
@@ -127,7 +134,8 @@ the app needs a development build (`make android`), not Expo Go.
   Apps → this app → Storage → Clear storage. On the emulator: `adb shell pm clear com.mvaalten.healthapp`.
   Both delete all app data, including the database.
 - Settings shows `Storage: encrypted (SQLCipher <version>)` when it works, the `Storage: key missing - …` line
-  above, `Storage: error - <message>` for other failures, and `Storage: not available on web` in the web build.
+  above, `Storage: error - <message>` for other failures, and `Storage: not available on web` in the web build
+  (it reads the shared connection and does not close it).
 - To check on the emulator that the key is stored encrypted (the `ct` field is Base64 ciphertext, not
   64 hex characters):
   ```bash
@@ -152,6 +160,31 @@ the app needs a development build (`make android`), not Expo Go.
   ```
 - The op-sqlite version is pinned. After changing it or the `op-sqlite` block, rebuild with
   `npx expo prebuild --clean` / `make android`.
+
+### Release smoke check
+
+The release build can crash where the debug build does not (other timing, Hermes GC on background
+threads). Jest cannot see that, so after changing anything in `src/db/` or upgrading op-sqlite, run:
+
+```bash
+npx expo prebuild --platform android --no-install
+cd android && ./gradlew assembleRelease && cd ..
+make emulator            # if it is not running yet
+make release-smoke       # or: node scripts/release-smoke.js --apk path/to.apk --launches 20
+```
+
+`scripts/release-smoke.js` prints `WARNING: uninstalling <pkg> on <serial>: ALL app data (database, key) will be deleted`,
+then uninstalls the app, installs the APK
+and launches it `LAUNCHES` times (default 10) with a force-stop before each launch: the first launch
+starts with no data, the rest read the existing key and database. Then it installs the APK again over
+that data (`adb install -r`) and launches it `LAUNCHES` times more. A launch fails if the app's process
+does not appear within about 2 s of the start, is not alive (or has a new pid) 6 s after the start
+(`--wait` changes this), is not the resumed/focused activity (`dumpsys activity`), or if logcat shows a
+`FATAL EXCEPTION`, `Fatal signal`/`SIGABRT` or an uncaught C++ exception for the app's pid or package.
+`--keep-data` skips the fresh round, so nothing is uninstalled. A launch stuck on the splash screen, or an
+ANR not yet shown, still counts as a pass. It exits 1 if any launch failed and 2 if a prerequisite (APK,
+SDK, adb, emulator) is missing. Set `APK=...` to test another APK. It needs a running emulator, so it is not part of
+`make check` or CI.
 
 ## Expo template notes
 

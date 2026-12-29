@@ -1,6 +1,7 @@
 import { render, screen, waitFor } from "@testing-library/react-native";
 
 import SettingsScreen from "@/app/settings";
+import { forgetDatabaseForTests } from "@/db/connection";
 import {
   databaseFileExists,
   openNativeConnection,
@@ -50,6 +51,8 @@ describe("Settings screen (native)", () => {
     mockOpen.mockReset();
     mockExists.mockReset().mockReturnValue(false);
     mockSecrets.clear();
+    // The app keeps one connection per run; each test starts a new run.
+    forgetDatabaseForTests();
   });
 
   it("renders the Settings title and the storage line", async () => {
@@ -91,7 +94,7 @@ describe("Settings screen (native)", () => {
     expect(screen.getByTestId("storage-status")).toHaveTextContent(
       "Storage: encrypted (SQLCipher 4.21.0 community)",
     );
-    expect(conn.close).toHaveBeenCalledTimes(1);
+    expect(conn.close).not.toHaveBeenCalled();
   });
 
   it("shows the error status with a neutral message and no key", async () => {
@@ -124,6 +127,7 @@ describe("Settings screen (native)", () => {
     await first.unmount();
 
     // A restart: same secure store, and now the database file exists.
+    forgetDatabaseForTests();
     mockExists.mockReturnValue(true);
     mockOpen.mockClear();
     mockOpen.mockReturnValue(connection(false));

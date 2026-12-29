@@ -22,6 +22,22 @@ export type NativeConnection = {
 };
 
 /**
+ * op-sqlite connections that were closed in this run. They stay reachable until the process
+ * ends, on purpose. op-sqlite 19.0.8's `close()` joins the connection's worker thread, but
+ * the `WorkerThread` object lives on, shared with the database object and with every
+ * promise executor that `execute()` created. When Hermes later frees the last of those, on
+ * one of its own background threads, `~WorkerThread` calls `shutdown()`, which checks the
+ * current thread id against the id of the (already joined) worker *before* it checks
+ * whether it already shut down. A new thread can get the dead worker's recycled id, and
+ * then `shutdown()` throws inside a destructor and the app aborts (SIGABRT). While this
+ * array holds the database object, its `WorkerThread` is never destroyed, so that check
+ * never runs. Leaks one OPDatabase plus one joined WorkerThread object (no OS thread, no
+ * file handle) per closed connection; the app closes one only when opening fails.
+ * See docs/decisions.md, "Fix: release crash on startup".
+ */
+const closedConnections: unknown[] = [];
+
+/**
  * Open (or create) `name` in op-sqlite's default folder, which on Android is the app's
  * private `databases/` directory. `encryptionKey` goes to SQLCipher's `sqlite3_key_v2`.
  */
@@ -32,7 +48,11 @@ export function openNativeConnection(name: string, encryptionKey: string): Nativ
       const result = await db.execute(sql, params);
       return { rows: result.rows as Row[] };
     },
-    close: () => db.close(),
+    close: () => {
+      // Keep it reachable first, so it stays referenced even if close() throws.
+      closedConnections.push(db);
+      db.close();
+    },
   };
 }
 

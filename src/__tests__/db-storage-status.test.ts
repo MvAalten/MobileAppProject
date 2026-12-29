@@ -29,7 +29,7 @@ function fakeDb(version = "4.21.0 community") {
 
 type OpenFn = typeof openDatabase;
 
-// `inFlight` is module state. If a gated test fails before it settles, a fresh module
+// `inFlight` and the shared connection are module state. If a gated test fails before it settles, a fresh module
 // registry stops it leaking into later tests.
 let checkStorage: typeof import("@/db/storage-status").checkStorage;
 beforeEach(() => {
@@ -42,7 +42,7 @@ afterEach(() => {
 });
 
 describe("checkStorage", () => {
-  it("returns encrypted with the cipher version, and closes the database", async () => {
+  it("returns encrypted with the cipher version, and leaves the shared connection open", async () => {
     const { db, close } = fakeDb("4.5.7 community");
     const open = jest.fn(
       async () => db,
@@ -52,7 +52,7 @@ describe("checkStorage", () => {
       cipherVersion: "4.5.7 community",
     });
     expect(open).toHaveBeenCalledWith(KEY);
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
   });
 
   it("returns unavailable without calling the provider or open when not available", async () => {
@@ -140,7 +140,7 @@ describe("checkStorage", () => {
     });
   });
 
-  it("shares one open between concurrent calls, and a later call opens again", async () => {
+  it("shares one open between concurrent calls, and a later call reuses the connection", async () => {
     const { db, close } = fakeDb();
     let release!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -162,10 +162,10 @@ describe("checkStorage", () => {
     });
     expect(b).toBe(a);
     expect(open).toHaveBeenCalledTimes(1);
-    expect(close).toHaveBeenCalledTimes(1);
+    expect(close).not.toHaveBeenCalled();
 
     await checkStorage(provider, open, true);
-    expect(open).toHaveBeenCalledTimes(2);
+    expect(open).toHaveBeenCalledTimes(1);
   });
 
   it("does not keep a stale error: after a failure the next call checks again", async () => {

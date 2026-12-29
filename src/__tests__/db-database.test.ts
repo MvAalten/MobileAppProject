@@ -1,4 +1,4 @@
-import { closeDatabase, DATABASE_NAME, DatabaseOpenError, openDatabase } from '@/db/database';
+import { DATABASE_NAME, DatabaseOpenError, openDatabase } from '@/db/database';
 import { openNativeConnection } from '@/db/native';
 
 // A real op-sqlite import fails under Jest, so the native wrapper is replaced.
@@ -217,28 +217,5 @@ describe('openDatabase: failures', () => {
       const error = await openDatabase(KEY).catch((e: unknown) => e);
       expect(allText(error)).not.toContain(KEY);
     }
-  });
-});
-
-describe('closeDatabase', () => {
-  it('closes the connection', () => {
-    const connection = makeConnection();
-    closeDatabase({ connection, cipherVersion: '4' });
-    expect(connection.close).toHaveBeenCalledTimes(1);
-  });
-
-  it('is idempotent: closing twice, or an already closed connection, does not throw', () => {
-    const connection = makeConnection();
-    let closed = false;
-    connection.close.mockImplementation(() => {
-      if (closed) throw new Error('already closed');
-      closed = true;
-    });
-    const db = { connection, cipherVersion: '4' };
-    expect(() => {
-      closeDatabase(db);
-      closeDatabase(db);
-    }).not.toThrow();
-    expect(connection.close).toHaveBeenCalledTimes(2);
   });
 });
