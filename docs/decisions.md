@@ -228,9 +228,12 @@ Small choices made while building tickets, each with the alternative and the rea
   - a failed open, or a failed key lookup, rejects every sharing caller and clears the state, so the next call retries from the start and can succeed;
   - key-missing opens nothing and asks again on the next call;
   - after success, later calls reuse the connection and never call `open` or the provider, even with a different provider or `open` argument (documented behaviour);
-  - `forgetDatabaseForTests` makes the next call open again, and the forgotten connection stays referenced (checked with a `WeakRef` and a forced GC);
+  - `forgetDatabaseForTests` makes the next call open again, and the forgotten connection stays referenced (checked with a `WeakRef` and a forced GC). A control case, "a connection that was never shared is collected", shows that check can fail. Calling it with nothing shared does nothing and does not throw;
+  - a failed key lookup with two concurrent callers rejects both with the same error (one key lookup, no `open`), and the next call retries;
+  - the `shared === attempt` guard: call, forget while that open is pending, call again, then let the first attempt reject. The newer attempt stays shared and no third open happens;
   - `close` is never called on the shared connection, through reuse, concurrency, failure or forgetting.
-- **`closedConnections` in `native.ts`** is checked through behaviour, so no test-only accessor was added. In `db-native.test.ts`, with op-sqlite mocked, a `WeakRef` to the op-sqlite object must survive a forced GC after `close()`, also when `db.close()` throws (the error is rethrown). A control case shows that an object that is never closed is collected, so the check can fail. The GC is enabled with `v8.setFlagsFromString('--expose-gc')`, so no Jest flag is needed.
+- **`closedConnections` in `native.ts`** is checked through behaviour, so no test-only accessor was added. In `db-native.test.ts`, with op-sqlite mocked, a `WeakRef` to the op-sqlite object must survive a forced GC after `close()`, also when `db.close()` throws (the error is rethrown). A control case shows that an object that is never closed is collected, so the check can fail. A further test checks that `openNativeConnection().execute` returns only `{ rows }` and passes the SQL and params through.
+- **GC helper `src/__tests__/helpers/gc.ts`** (used by `db-connection.test.ts` and `db-native.test.ts`; Jest ignores it because `testMatch` is `src/**/*.test.ts?(x)`). `collectGarbage()` turns on `gc()` through `v8.setFlagsFromString('--expose-gc')` and `vm.runInNewContext('gc')`, so Jest needs no flag, and runs three full GCs with a macrotask (`setTimeout 0`) between them so `WeakRef` targets can be released.
 - **`src/__tests__/db-barrel.test.ts`** asserts that `@/db` does not export `openDatabase`, `forgetDatabaseForTests` or `closeDatabase`, and still exports `getDatabase`.
 
 ### Release smoke check
