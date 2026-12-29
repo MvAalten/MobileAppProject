@@ -1,5 +1,4 @@
 import { createKeystoreKeyProvider, DatabaseKeyError } from "@/db/key-provider";
-import { open as opSqliteOpen } from "@op-engineering/op-sqlite";
 
 import { collectGarbage } from "./helpers/gc";
 
@@ -21,6 +20,9 @@ const SecureStore = jest.requireMock<{
   getItemAsync: jest.Mock;
   setItemAsync: jest.Mock;
 }>("expo-secure-store");
+const { open: opSqliteOpen } = jest.requireMock<{ open: jest.Mock }>(
+  "@op-engineering/op-sqlite",
+);
 
 const mockExists = new Map<string, boolean>();
 const mockFileCtor = jest.fn();

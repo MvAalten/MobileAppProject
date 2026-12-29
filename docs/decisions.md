@@ -441,6 +441,8 @@ Criteria: open source, no Google Play services, no network. Each later ticket de
   with `PlatformUnavailableError`; device and web files export the same names and methods (all five
   capabilities); `@/platform` exports the device implementations.
 - Existing tests: unchanged and green; in `db-native.test.ts` two imports replaced by `jest.requireMock`.
+  After the rebase on the crash-fix branch (`fix/release-db-crash`, a5d3383) its new import of op-sqlite's
+  `open` in that file was replaced the same way.
 
 ### Emulator check
 
