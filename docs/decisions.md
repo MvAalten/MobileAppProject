@@ -361,15 +361,19 @@ scanner tickets fill in the implementations.
   spells `/` as `\x2F`, because an esquery regex cannot contain a slash.
 - **Template literals are caught too (review round 2)**: two more selectors match a `TemplateLiteral`
   argument of `require` or `import()` whose first quasi (the text before the first `${...}`) matches the
-  list, so `` require(`expo-camera`) `` and `` import(`expo-file-system/${x}`) `` fail. Still not caught: a
-  computed name (`require(name)`, or a template whose fixed text starts with only part of a name, such as
-  `` `expo-${x}` ``); that would be deliberate evasion, left to review.
+  list, so `` require(`expo-camera`) `` and `` import(`expo-file-system/${x}`) `` fail. Still not caught
+  (review round 3): a computed name (`require(name)`); a template whose fixed text starts with only part
+  of a name (`` `expo-${x}` ``) or with an expression (`` `${prefix}expo-camera` ``); a `+` concatenation
+  (`require('expo-' + 'camera')`); and a TypeScript cast around the name
+  (`` require(`expo-camera` as any) ``), because the argument is then not a literal. All of these would be
+  deliberate evasion, left to review. One false positive: `` `expo-camera${x}` `` is flagged, because its
+  first quasi is exactly `expo-camera`, although it could name another package such as
+  `expo-camera-like`.
 - **`jest.requireActual(...)` bypasses the guard (review round 2).** It is not an import declaration and its
   callee is a member expression, so neither rule sees it, yet it loads the real module, exactly like an
   import. `jest.requireMock` is different: it returns the mock (or Jest's automock), never the real
   module. A real import of a device module through `requireActual`, in feature or test code, is a review
-  finding. Not blocked
-  by a rule: tests legitimately use `jest.requireActual('@/db/native.web')` and similar for non-device
+  finding. Not blocked by a rule: tests legitimately use `jest.requireActual('@/db/native.web')` and similar for non-device
   modules, and a selector for the device list only would be easy to add later if it is ever abused.
 - **Merge order (review round 1): this ticket merges first.** The other branches developed in parallel must
   fix the following when they rebase on it, or `make lint` fails (compared against 2b9975b, review round 2):
@@ -379,9 +383,11 @@ scanner tickets fill in the implementations.
     imports (`expo-crypto`, `expo-secure-store`) go to `jest.requireMock`.
   - `feat/app-lock`: `src/lock/native.ts` imports `expo-crypto`, `expo-local-authentication` and
     `expo-secure-store`; these move behind `src/platform/` (`biometrics.device.ts`, a secret store from
-    `createSecretStore`, and random bytes in the platform layer).
+    `createSecretStore`, and random bytes in the platform layer), plus the `db-native.test.ts` imports of
+    `expo-crypto` and `expo-secure-store` (to `jest.requireMock`).
   - `feat/encrypted-export`: `src/backup/native.ts` imports `expo-crypto` and `expo-file-system`; file
-    access moves behind `src/platform/files`, random bytes behind the platform layer.
+    access moves behind `src/platform/files`, random bytes behind the platform layer, plus the
+    `db-native.test.ts` imports of `expo-crypto` and `expo-secure-store` (to `jest.requireMock`).
   - `feat/weight-units`: `src/units/preference-file.ts` imports `expo-file-system`; it moves to `files`
     from `@/platform`.
   - Every branch touches `src/db/native.ts` and `db-native.test.ts`, so expect textual conflicts there.
