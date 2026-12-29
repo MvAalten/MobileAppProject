@@ -1,11 +1,13 @@
 import { closeDatabase, openDatabase } from './database';
-import { defaultKeyProvider, type KeyProvider } from './key-provider';
+import { DatabaseKeyMissingError, defaultKeyProvider, type KeyProvider } from './key-provider';
 import { isDatabaseAvailable } from './native';
 
 export type StorageStatus =
   | { state: 'checking' }
   | { state: 'encrypted'; cipherVersion: string }
   | { state: 'unavailable' }
+  /** `fitness.db` exists but its key is not in the Keystore. Nothing was changed. */
+  | { state: 'key-missing' }
   | { state: 'error'; message: string };
 
 let inFlight: Promise<StorageStatus> | null = null;
@@ -29,6 +31,7 @@ export function checkStorage(
       closeDatabase(db);
       return { state: 'encrypted', cipherVersion: db.cipherVersion };
     } catch (error) {
+      if (error instanceof DatabaseKeyMissingError) return { state: 'key-missing' };
       return { state: 'error', message: error instanceof Error ? error.message : String(error) };
     } finally {
       inFlight = null;
@@ -45,6 +48,8 @@ export function formatStorageStatus(status: StorageStatus): string {
       return `Storage: encrypted (SQLCipher ${status.cipherVersion})`;
     case 'unavailable':
       return 'Storage: not available on web';
+    case 'key-missing':
+      return "Storage: key missing - the database exists, but its key is not on this device, so it can't be opened. The file was left unchanged. To start over, clear the app's storage in Android Settings (Apps → this app → Storage → Clear storage). This deletes all data.";
     case 'error':
       return `Storage: error - ${status.message}`;
   }
