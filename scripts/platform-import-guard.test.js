@@ -1,6 +1,6 @@
 /**
- * Tests for the no-restricted-imports guard in eslint.config.js: device modules may only be
- * imported in src/platform/ and src/db/native.ts and native.web.ts. Runs the project's real ESLint config on
+ * Tests for the no-restricted-imports guard in eslint.config.js: device modules (and the local
+ * native module modules/pbkdf2) may only be imported in src/platform/ and src/db/native.ts and native.web.ts. Runs the project's real ESLint config on
  * small snippets with the built-in runner:
  *   node --test scripts/platform-import-guard.test.js   (or: make test-platform-guard)
  * No network. Not run by Jest: ESLint loads its config with a dynamic import, which Jest's
@@ -157,6 +157,47 @@ describe('device modules are allowed inside the platform boundary', () => {
     const code =
       "import { files } from '@/platform';\nimport { Image } from 'expo-image';\nexport { files, Image };\n";
     assert.equal((await restrictedImports(code, 'src/app/x.tsx')).length, 0);
+  });
+});
+
+describe('the local native module modules/pbkdf2 is behind the platform boundary too', () => {
+  for (const [code, file] of [
+    ["import Pbkdf2 from '../../modules/pbkdf2';\nexport { Pbkdf2 };\n", 'src/lock/x.ts'],
+    ["import Pbkdf2 from '../modules/pbkdf2/index';\nexport { Pbkdf2 };\n", 'src/app/x.ts'],
+    ["export { default } from '../../modules/pbkdf2';\n", 'src/components/x.ts'],
+  ]) {
+    test(`import in ${file}: ${code.split('\n')[0]}`, async () => {
+      const messages = await restrictedImports(code, file);
+      assert.equal(messages.length, 1);
+      assert.equal(messages[0].ruleId, 'no-restricted-imports');
+      assert.match(messages[0].message, /@\/platform/);
+    });
+  }
+
+  for (const code of [
+    "// eslint-disable-next-line @typescript-eslint/no-require-imports\nexport const m = require('../../modules/pbkdf2');\n",
+    "export const load = () => import('../../modules/pbkdf2');\n",
+  ]) {
+    test(`require/import: ${code.split('\n').at(-2)}`, async () => {
+      const messages = await restrictedImports(code, 'src/lock/x.ts');
+      assert.equal(messages.length, 1);
+      assert.equal(messages[0].ruleId, 'no-restricted-syntax');
+    });
+  }
+
+  for (const code of [
+    "import x from '../../modules/pbkdf2-like';\nexport { x };\n",
+    "import x from '../../mymodules/pbkdf2';\nexport { x };\n",
+    "export const m = jest.requireMock('../../modules/pbkdf2');\n",
+  ]) {
+    test(`allows: ${code.split('\n')[0]}`, async () => {
+      assert.equal((await restrictedImports(code, 'src/__tests__/x.test.ts')).length, 0);
+    });
+  }
+
+  test('allowed in src/platform/crypto.device.ts', async () => {
+    const code = "import Pbkdf2 from '../../modules/pbkdf2';\nexport { Pbkdf2 };\n";
+    assert.equal((await restrictedImports(code, 'src/platform/crypto.device.ts')).length, 0);
   });
 });
 

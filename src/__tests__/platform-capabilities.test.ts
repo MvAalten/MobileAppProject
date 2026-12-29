@@ -2,6 +2,8 @@ import * as biometricsDevice from "@/platform/biometrics.device";
 import * as biometricsWeb from "@/platform/biometrics.device.web";
 import * as cameraDevice from "@/platform/camera.device";
 import * as cameraWeb from "@/platform/camera.device.web";
+import * as cryptoDevice from "@/platform/crypto.device";
+import * as cryptoWeb from "@/platform/crypto.device.web";
 import {
   NotImplementedError,
   PlatformUnavailableError,
@@ -20,6 +22,8 @@ jest.mock("expo-secure-store", () => ({
   setItemAsync: jest.fn(),
   deleteItemAsync: jest.fn(),
 }));
+jest.mock("expo-local-authentication", () => ({ SecurityLevel: {} }));
+jest.mock("expo-crypto", () => ({ getRandomBytesAsync: jest.fn() }));
 jest.mock("expo-file-system", () => ({
   File: jest.fn(),
   Directory: jest.fn(),
@@ -35,7 +39,6 @@ function methods(capability: AnyCapability): string[] {
 }
 
 const notYetBuilt: [string, AnyCapability, AnyCapability][] = [
-  ["biometrics", biometricsDevice.biometrics as never, biometricsWeb.biometrics as never],
   ["location", locationDevice.location as never, locationWeb.location as never],
   ["camera", cameraDevice.camera as never, cameraWeb.camera as never],
 ];
@@ -94,6 +97,7 @@ describe("device and web implementations export the same names", () => {
     ["biometrics", biometricsDevice, biometricsWeb],
     ["location", locationDevice, locationWeb],
     ["camera", cameraDevice, cameraWeb],
+    ["crypto", cryptoDevice, cryptoWeb],
   ])("%s", (_name, device, web) => {
     // TEMP_FOLDER is an Android detail (the cache subfolder), not part of the interface.
     const names = (m: object) => Object.keys(m).filter((k) => k !== "TEMP_FOLDER").sort();
@@ -102,6 +106,15 @@ describe("device and web implementations export the same names", () => {
 
   it("files has the same methods on device and web", () => {
     expect(methods(filesWeb.files as never)).toEqual(methods(filesDevice.files as never));
+  });
+
+  it.each([
+    ["biometrics", biometricsDevice.biometrics, biometricsWeb.biometrics],
+    ["crypto", cryptoDevice.deviceCrypto, cryptoWeb.deviceCrypto],
+  ])("%s (built) has the same methods and is unavailable on web", (_name, device, web) => {
+    expect(device.support).toBe("available");
+    expect(web.support).toBe("unavailable");
+    expect(methods(web as never)).toEqual(methods(device as never));
   });
 
   it("secret store has the same methods on device and web", () => {
@@ -119,6 +132,7 @@ describe("@/platform index", () => {
     expect(platform.biometrics).toBe(biometricsDevice.biometrics);
     expect(platform.location).toBe(locationDevice.location);
     expect(platform.camera).toBe(cameraDevice.camera);
+    expect(platform.deviceCrypto).toBe(cryptoDevice.deviceCrypto);
     expect(platform.createSecretStore).toBe(secretDevice.createSecretStore);
     expect(platform.NotImplementedError).toBe(NotImplementedError);
     expect(platform.PlatformUnavailableError).toBe(PlatformUnavailableError);
