@@ -18,17 +18,19 @@
 #
 # Quality
 #   make setup      install npm packages and the Python venv with ruff + pytest
-#   make check      everything CI should run: lint + typecheck + tests + deps + release-manifest
+#   make check      everything CI should run: lint + typecheck + tests + deps + release-manifest + op-sqlite
 #   make lint       ESLint (app) + ruff (tools/)
 #   make format     ruff format + autofix for Python
 #   make typecheck  tsc --noEmit
-#   make test       all tests: test-py + test-deps + test-release-manifest + test-js
+#   make test       all tests: test-py + test-deps + test-release-manifest + test-op-sqlite + test-js
 #   make test-py    pytest for tools/
 #   make test-deps  node --test for scripts/check-deps.js
 #   make test-release-manifest  node --test for the release-manifest plugin and guard
+#   make test-op-sqlite  node --test for the op-sqlite guard
 #   make test-js    Jest for the app (src/)
 #   make deps       license + banned-package check of production dependencies
 #   make release-manifest  release builds must not get network permissions (config plugin guard)
+#   make op-sqlite  op-sqlite must be pinned and built with SQLCipher only
 #   make doctor     expo-doctor
 #
 # No make on Windows? The app modes also work via npm: npm run dev, npm run dev:usb, ...
@@ -54,13 +56,13 @@ NODE_STAMP := node_modules/.package-lock.json
 .DEFAULT_GOAL := start
 .NOTPARALLEL:
 .PHONY: help start usb wifi tunnel web android emulator avd install setup venv \
-        check lint lint-js lint-py format typecheck test test-py test-deps test-release-manifest test-js deps release-manifest doctor
+        check lint lint-js lint-py format typecheck test test-py test-deps test-release-manifest test-op-sqlite test-js deps release-manifest op-sqlite doctor
 
 help:
 	@echo Run:     make [start] / usb / wifi / tunnel / web
 	@echo Android: make android / emulator / avd
 	@echo Setup:   make setup
-	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / test-py / test-deps / test-release-manifest / test-js / deps / release-manifest / doctor
+	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / test-py / test-deps / test-release-manifest / test-op-sqlite / test-js / deps / release-manifest / op-sqlite / doctor
 
 # ---- run --------------------------------------------------------------
 
@@ -107,7 +109,7 @@ $(RUFF): requirements-dev.txt
 
 # ---- quality ----------------------------------------------------------
 
-check: lint typecheck test deps release-manifest
+check: lint typecheck test deps release-manifest op-sqlite
 
 lint: lint-js lint-py
 
@@ -125,7 +127,7 @@ format: $(RUFF)
 typecheck: $(NODE_STAMP)
 	npx tsc --noEmit
 
-test: test-py test-deps test-release-manifest test-js
+test: test-py test-deps test-release-manifest test-op-sqlite test-js
 
 test-py: $(RUFF)
 	$(VENV_PY) -m pytest
@@ -136,6 +138,9 @@ test-deps:
 test-release-manifest: $(NODE_STAMP)
 	node --test plugins/with-no-internet-release.test.js scripts/check-release-manifest.test.js
 
+test-op-sqlite:
+	node --test scripts/check-op-sqlite.test.js
+
 test-js: $(NODE_STAMP)
 	npx jest
 
@@ -144,6 +149,9 @@ deps: $(NODE_STAMP)
 
 release-manifest: $(NODE_STAMP)
 	node scripts/check-release-manifest.js
+
+op-sqlite:
+	node scripts/check-op-sqlite.js
 
 doctor: $(NODE_STAMP)
 	npx expo-doctor
