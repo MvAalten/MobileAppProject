@@ -16,10 +16,9 @@
 
 export type BarcodeKind = 'product' | 'restricted' | 'invalid';
 
-export type BarcodeClassification =
-  | { kind: 'product'; gtin14: string }
-  | { kind: 'restricted'; gtin14: string }
-  | { kind: 'invalid'; gtin14: null };
+export type BarcodeClassification = {
+  [K in BarcodeKind]: { kind: K; gtin14: K extends 'invalid' ? null : string };
+}[BarcodeKind];
 
 export interface NormaliseOptions {
   /** The scanner reported the symbology as UPC-E. */
@@ -27,6 +26,7 @@ export interface NormaliseOptions {
 }
 
 const GTIN_LENGTHS = new Set([8, 12, 13, 14]);
+const BODY_LENGTHS = new Set([7, 11, 12, 13]);
 const ASCII_DIGITS = /^[0-9]+$/;
 // Same set as Python's strip(" \t\n\r\x0b\x0c"); String.prototype.trim() strips more (NBSP, BOM).
 const ASCII_WHITESPACE_EDGES = /^[ \t\n\r\v\f]+|[ \t\n\r\v\f]+$/g;
@@ -39,8 +39,14 @@ function isAsciiDigits(s: string): boolean {
   return ASCII_DIGITS.test(s);
 }
 
-/** GS1 mod-10 check digit for a code body (all digits except the check digit). */
+/**
+ * GS1 mod-10 check digit for a code body (all digits except the check digit).
+ * Throws unless body is 7, 11, 12 or 13 ASCII digits.
+ */
 export function computeCheckDigit(body: string): string {
+  if (!BODY_LENGTHS.has(body.length) || !isAsciiDigits(body)) {
+    throw new Error('check digit body must be 7, 11, 12 or 13 ASCII digits');
+  }
   let total = 0;
   for (let i = 0; i < body.length; i++) {
     const digit = body.charCodeAt(body.length - 1 - i) - 48;
@@ -49,9 +55,9 @@ export function computeCheckDigit(body: string): string {
   return String((10 - (total % 10)) % 10);
 }
 
-/** True if the last digit is a valid GS1 check digit (false for non-digit input). */
+/** True if the last digit is a valid GS1 check digit (false for anything that is not a GTIN). */
 export function checkDigitOk(digits: string): boolean {
-  if (digits.length < 2 || !isAsciiDigits(digits)) return false;
+  if (!GTIN_LENGTHS.has(digits.length) || !isAsciiDigits(digits)) return false;
   return computeCheckDigit(digits.slice(0, -1)) === digits.slice(-1);
 }
 
@@ -61,6 +67,8 @@ export function expandUpcE(raw: string): string | null {
   if (code.length !== 8 || !isAsciiDigits(code) || (code[0] !== '0' && code[0] !== '1')) {
     return null;
   }
+  // Non-canonical UPC-E (a UPC-A that GS1 would compress another way) is accepted on purpose:
+  // it still expands to a valid UPC-A.
   const ns = code[0];
   const d = code.slice(1, 7);
   const check = code[7];
@@ -79,8 +87,14 @@ export function expandUpcE(raw: string): string | null {
   return checkDigitOk(upcA) ? upcA : null;
 }
 
-/** True for restricted circulation numbers: in-store, weighed or priced items, not products. */
+/**
+ * True for restricted circulation numbers: in-store, weighed or priced items, not products.
+ * Throws unless gtin14 is exactly 14 ASCII digits.
+ */
 export function isRestrictedCode(gtin14: string): boolean {
+  if (gtin14.length !== 14 || !isAsciiDigits(gtin14)) {
+    throw new Error('gtin14 must be exactly 14 ASCII digits');
+  }
   if (gtin14[0] !== '0') return false; // indicator digit: a trade-item group, never an RCN
   if (gtin14.startsWith('000000')) return gtin14[6] === '0' || gtin14[6] === '2'; // RCN-8
   const prefix = gtin14.slice(1, 3); // GS1 prefix of the GTIN-13 (a GTIN-12 reads as "0" + UPC-A)

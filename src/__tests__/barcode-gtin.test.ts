@@ -2,10 +2,12 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import {
+  type BarcodeKind,
   checkDigitOk,
   classifyBarcode,
   computeCheckDigit,
   expandUpcE,
+  isRestrictedCode,
   normaliseGtin14,
 } from '@/barcode/gtin';
 
@@ -14,7 +16,7 @@ interface NormaliseVector {
   note: string;
   input: string;
   upcE?: boolean;
-  kind: 'product' | 'restricted' | 'invalid';
+  kind: BarcodeKind;
   gtin14: string | null;
 }
 interface UpcEVector {
@@ -26,10 +28,24 @@ interface CheckDigitVector {
   digits: string;
   valid: boolean;
 }
+interface ComputeCheckDigitVector {
+  note: string;
+  body: string;
+  check?: string;
+  error?: boolean;
+}
+interface IsRestrictedVector {
+  note: string;
+  gtin14: string;
+  restricted?: boolean;
+  error?: boolean;
+}
 interface Vectors {
   normalise: NormaliseVector[];
   upcE: UpcEVector[];
   checkDigit: CheckDigitVector[];
+  computeCheckDigit: ComputeCheckDigitVector[];
+  isRestricted: IsRestrictedVector[];
 }
 
 const vectors: Vectors = JSON.parse(
@@ -66,6 +82,25 @@ describe('shared GTIN vectors', () => {
       expect(checkDigitOk(v.digits)).toBe(v.valid);
     },
   );
+
+  it.each(vectors.computeCheckDigit.map((v) => [v.note, v] as const))(
+    'computeCheckDigit: %s',
+    (_note, v) => {
+      if (v.error) {
+        expect(() => computeCheckDigit(v.body)).toThrow(Error);
+      } else {
+        expect(computeCheckDigit(v.body)).toBe(v.check);
+      }
+    },
+  );
+
+  it.each(vectors.isRestricted.map((v) => [v.note, v] as const))('isRestrictedCode: %s', (_note, v) => {
+    if (v.error) {
+      expect(() => isRestrictedCode(v.gtin14)).toThrow(Error);
+    } else {
+      expect(isRestrictedCode(v.gtin14)).toBe(v.restricted);
+    }
+  });
 });
 
 describe('TypeScript-only checks', () => {

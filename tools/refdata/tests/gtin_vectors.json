@@ -1,5 +1,5 @@
 {
-  "description": "Shared barcode test vectors, run by tools/refdata/tests/test_gtin.py (pytest) and src/__tests__/barcode-gtin.test.ts (Jest). Change rules in both gtin.py and gtin.ts and add the case here, never in one suite only. kind: product = looked up / saved as gtin14; restricted = in-store, weighed or priced code (RCN), never a product id; invalid = not a GTIN (gtin14 null). upcE: true = the scanner reported UPC-E.",
+  "description": "Shared barcode test vectors, run by tools/refdata/tests/test_gtin.py (pytest) and src/__tests__/barcode-gtin.test.ts (Jest). Change rules in both gtin.py and gtin.ts and add the case here, never in one suite only. kind: product = looked up / saved as gtin14; restricted = in-store, weighed or priced code (RCN), never a product id; invalid = not a GTIN (gtin14 null). upcE: true = the scanner reported UPC-E. error: true = the function must raise ValueError (Python) / throw Error (TypeScript).",
   "normalise": [
     {
       "note": "EAN-13",
@@ -590,6 +590,155 @@
     {
       "digits": " 4006381333931",
       "valid": false
+    }
+  ],
+  "computeCheckDigit": [
+    {
+      "note": "EAN-13 body",
+      "body": "400638133393",
+      "check": "1"
+    },
+    {
+      "note": "UPC-A body",
+      "body": "03600029145",
+      "check": "2"
+    },
+    {
+      "note": "EAN-8 body",
+      "body": "9638507",
+      "check": "4"
+    },
+    {
+      "note": "GTIN-14 body",
+      "body": "1061414100041",
+      "check": "5"
+    },
+    {
+      "note": "body with check digit 0",
+      "body": "871234567892",
+      "check": "0"
+    },
+    {
+      "note": "empty body",
+      "body": "",
+      "error": true
+    },
+    {
+      "note": "6 digits is no body length",
+      "body": "963850",
+      "error": true
+    },
+    {
+      "note": "8 digits is no body length",
+      "body": "96385074",
+      "error": true
+    },
+    {
+      "note": "10 digits is no body length",
+      "body": "4006381333",
+      "error": true
+    },
+    {
+      "note": "14 digits is no body length",
+      "body": "10614141000415",
+      "error": true
+    },
+    {
+      "note": "letter in the body",
+      "body": "40063813339X",
+      "error": true
+    },
+    {
+      "note": "ASCII whitespace is not stripped",
+      "body": " 40063813339",
+      "error": true
+    },
+    {
+      "note": "Arabic-Indic digits",
+      "body": "\u0664\u0660\u0660\u0666\u0663\u0668\u0661\u0663\u0663\u0663\u0669\u0663",
+      "error": true
+    }
+  ],
+  "isRestricted": [
+    {
+      "note": "weighed EAN-13 prefix 20 in GTIN-14 form",
+      "gtin14": "02012345678903",
+      "restricted": true
+    },
+    {
+      "note": "weighed EAN-13 prefix 25 in GTIN-14 form",
+      "gtin14": "02512345678908",
+      "restricted": true
+    },
+    {
+      "note": "weighed EAN-13 prefix 29 in GTIN-14 form",
+      "gtin14": "02912345678906",
+      "restricted": true
+    },
+    {
+      "note": "neighbouring EAN-13 prefix 19",
+      "gtin14": "01912345678907",
+      "restricted": false
+    },
+    {
+      "note": "neighbouring EAN-13 prefix 30",
+      "gtin14": "03012345678902",
+      "restricted": false
+    },
+    {
+      "note": "indicator 1 + prefix 20 is a case, not weighed",
+      "gtin14": "12012345678900",
+      "restricted": false
+    },
+    {
+      "note": "UPC-A number system 2",
+      "gtin14": "00212345678909",
+      "restricted": true
+    },
+    {
+      "note": "UPC-A number system 4",
+      "gtin14": "00412345678903",
+      "restricted": true
+    },
+    {
+      "note": "EAN-8 prefix 2",
+      "gtin14": "00000021234569",
+      "restricted": true
+    },
+    {
+      "note": "EAN-8 prefix 9",
+      "gtin14": "00000096385074",
+      "restricted": false
+    },
+    {
+      "note": "empty",
+      "gtin14": "",
+      "error": true
+    },
+    {
+      "note": "13 digits (not padded)",
+      "gtin14": "2012345678903",
+      "error": true
+    },
+    {
+      "note": "15 digits",
+      "gtin14": "002012345678903",
+      "error": true
+    },
+    {
+      "note": "letter",
+      "gtin14": "0201234567890X",
+      "error": true
+    },
+    {
+      "note": "whitespace",
+      "gtin14": " 2012345678903",
+      "error": true
+    },
+    {
+      "note": "fullwidth digits",
+      "gtin14": "\uff10\uff12\uff10\uff11\uff12\uff13\uff14\uff15\uff16\uff17\uff18\uff19\uff10\uff13",
+      "error": true
     }
   ]
 }

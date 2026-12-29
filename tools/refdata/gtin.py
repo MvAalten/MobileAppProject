@@ -20,6 +20,7 @@ Kind = Literal["product", "restricted", "invalid"]
 
 _ASCII_WHITESPACE = " \t\n\r\x0b\x0c"
 _GTIN_LENGTHS = (8, 12, 13, 14)
+_BODY_LENGTHS = tuple(n - 1 for n in _GTIN_LENGTHS)
 
 
 def _is_ascii_digits(s: str) -> bool:
@@ -28,14 +29,19 @@ def _is_ascii_digits(s: str) -> bool:
 
 
 def compute_check_digit(body: str) -> str:
-    """Return the GS1 mod-10 check digit for a code body (all digits except the check digit)."""
+    """Return the GS1 mod-10 check digit for a code body (all digits except the check digit).
+
+    Raises ValueError unless body is 7, 11, 12 or 13 ASCII digits.
+    """
+    if len(body) not in _BODY_LENGTHS or not _is_ascii_digits(body):
+        raise ValueError("check digit body must be 7, 11, 12 or 13 ASCII digits")
     total = sum(int(d) * (3 if i % 2 == 0 else 1) for i, d in enumerate(reversed(body)))
     return str((10 - total % 10) % 10)
 
 
 def check_digit_ok(digits: str) -> bool:
-    """Return True if the last digit is a valid GS1 check digit (False for non-digit input)."""
-    if len(digits) < 2 or not _is_ascii_digits(digits):
+    """Return True if the last digit is a valid GS1 check digit (False if it is not a GTIN)."""
+    if len(digits) not in _GTIN_LENGTHS or not _is_ascii_digits(digits):
         return False
     return compute_check_digit(digits[:-1]) == digits[-1]
 
@@ -45,6 +51,8 @@ def expand_upce(raw: str) -> str | None:
     code = raw.strip(_ASCII_WHITESPACE)
     if len(code) != 8 or not _is_ascii_digits(code) or code[0] not in "01":
         return None
+    # Non-canonical UPC-E (a UPC-A that GS1 would compress another way) is accepted on purpose:
+    # it still expands to a valid UPC-A.
     ns, d, check = code[0], code[1:7], code[7]
     last = d[5]
     if last in "012":
@@ -60,7 +68,12 @@ def expand_upce(raw: str) -> str | None:
 
 
 def is_restricted_code(gtin14: str) -> bool:
-    """True for restricted circulation numbers: in-store, weighed or priced items, not products."""
+    """True for restricted circulation numbers: in-store, weighed or priced items, not products.
+
+    Raises ValueError unless gtin14 is exactly 14 ASCII digits.
+    """
+    if len(gtin14) != 14 or not _is_ascii_digits(gtin14):
+        raise ValueError("gtin14 must be exactly 14 ASCII digits")
     if gtin14[0] != "0":
         return False  # GTIN-14 with an indicator digit: a trade-item group, never an RCN
     if gtin14.startswith("000000"):

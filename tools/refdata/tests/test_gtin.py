@@ -48,6 +48,24 @@ def test_shared_check_digit_vectors(v):
     assert check_digit_ok(v["digits"]) is v["valid"]
 
 
+@pytest.mark.parametrize("v", VECTORS["computeCheckDigit"], ids=vector_id)
+def test_shared_compute_check_digit_vectors(v):
+    if v.get("error"):
+        with pytest.raises(ValueError):
+            compute_check_digit(v["body"])
+    else:
+        assert compute_check_digit(v["body"]) == v["check"]
+
+
+@pytest.mark.parametrize("v", VECTORS["isRestricted"], ids=vector_id)
+def test_shared_is_restricted_vectors(v):
+    if v.get("error"):
+        with pytest.raises(ValueError):
+            is_restricted_code(v["gtin14"])
+    else:
+        assert is_restricted_code(v["gtin14"]) is v["restricted"]
+
+
 def test_vectors_cover_every_kind_and_length():
     kinds = {v["kind"] for v in VECTORS["normalise"]}
     assert kinds == {"product", "restricted", "invalid"}
@@ -65,27 +83,6 @@ def test_vectors_cover_every_kind_and_length():
 
 def test_check_digit_rejects_wrong_digit():
     assert not check_digit_ok("4006381333932")
-
-
-@pytest.mark.parametrize("prefix", ["20", "25", "29"])
-def test_weighed_codes_are_never_saved(prefix):
-    code = with_check_digit(prefix + "1234567890")
-    assert check_digit_ok(code)
-    assert is_restricted_code(code.zfill(14))
-    assert normalise_gtin14(code) is None
-    assert classify_barcode(code) == ("restricted", code.zfill(14))
-
-
-@pytest.mark.parametrize("prefix", ["19", "30"])
-def test_neighbouring_prefixes_are_normal_products(prefix):
-    code = with_check_digit(prefix + "1234567890")
-    assert normalise_gtin14(code) == code.zfill(14)
-
-
-def test_gtin14_with_indicator_digit_is_not_weighed():
-    # Indicator digit 1 + "20..." is a case/pack GTIN-14, not an in-store weighed EAN-13.
-    code = with_check_digit("1201234567890")
-    assert normalise_gtin14(code) == code
 
 
 @pytest.mark.parametrize("digit", "0123456789")

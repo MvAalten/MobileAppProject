@@ -63,7 +63,7 @@ All reference data is downloaded once during development, converted to SQLite an
 | free-exercise-db / wger | Exercise library | Text only |
 | User entries | Anything missing | Custom foods, incl. label scans |
 
-NEVO and Open Food Facts are kept in separate files and never merged. Import cleans OFF data: per-100 g "as sold" values only, kcal recomputed from macros, impossible rows rejected. Barcodes are normalised to GTIN-14; weighed-product codes (starting 20–29) are never saved as a product barcode.
+NEVO and Open Food Facts are kept in separate files and never merged. Import cleans OFF data: per-100 g "as sold" values only, kcal recomputed from macros, impossible rows rejected. Barcodes are normalised to GTIN-14; in-store, weighed or priced codes (GS1 restricted circulation numbers: prefixes 02, 04 and 20–29, and EAN-8 starting 0 or 2) are never saved as a product barcode; see [decisions](decisions.md#ticket-gtin-14-normalisation).
 
 ## Privacy and security
 
