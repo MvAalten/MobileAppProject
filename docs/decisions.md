@@ -318,9 +318,14 @@ scanner tickets fill in the implementations.
   a time + counter name; the folder is private, so the name need not be unguessable. Missing parent
   folders are created on write. `delete` of a missing file resolves. The picker and share sheet are left
   to the import/export tickets.
+- **The GPS interface type is `GpsLocation`, not `Location` (review round 2)**, so importing it does not
+  shadow the DOM global `Location` (`window.location`), which TypeScript sees through the DOM lib.
+  Renamed now while nothing uses it. The capability name and the instance stay `location`.
+- **`CapabilityName` values map to the interface files**: `secretStore` is `secret-store.ts`, the others
+  have the same name as their file.
 - **Camera covers what needs no view**: permission, `capturePhoto` (into a temp file) and
   `decodeBarcodes(imageUri)`. The live preview will be a React component added by the scanner ticket.
-- **Location** has permission, one fix and `watchFixes({ intervalMs })` returning a `Subscription`; background
+- **Location** (type `GpsLocation`) has permission, one fix and `watchFixes({ intervalMs })` returning a `Subscription`; background
   permission and the foreground service are the GPS tickets' job.
 
 ### Keystore refactor
@@ -353,11 +358,35 @@ scanner tickets fill in the implementations.
   selectors (`CallExpression[callee.name='require']` and `ImportExpression`) whose module literal matches
   the same list, with the same allowed files. `no-restricted-imports` only sees import/export declarations,
   and `@typescript-eslint/no-require-imports` can be disabled per line (the tests do that). The regex
-  spells `/` as `\x2F`, because an esquery regex cannot contain a slash. A computed name
-  (`require(name)`) is not caught; that would be deliberate evasion, left to review.
-- **Merge order (review round 1): this ticket merges first.** The other branches developed in parallel must,
-  when they rebase on it, move any device-module import in their tests to `jest.requireMock(...)` (and
-  any device import in feature code behind `src/platform/`), or `make lint` fails.
+  spells `/` as `\x2F`, because an esquery regex cannot contain a slash.
+- **Template literals are caught too (review round 2)**: two more selectors match a `TemplateLiteral`
+  argument of `require` or `import()` whose first quasi (the text before the first `${...}`) matches the
+  list, so `` require(`expo-camera`) `` and `` import(`expo-file-system/${x}`) `` fail. Still not caught: a
+  computed name (`require(name)`, or a template whose fixed text starts with only part of a name, such as
+  `` `expo-${x}` ``); that would be deliberate evasion, left to review.
+- **`jest.requireActual(...)` bypasses the guard (review round 2).** It is not an import declaration and its
+  callee is a member expression, so neither rule sees it, yet it loads the real module, exactly like an
+  import. `jest.requireMock` is different: it returns the mock (or Jest's automock), never the real
+  module. A real import of a device module through `requireActual`, in feature or test code, is a review
+  finding. Not blocked
+  by a rule: tests legitimately use `jest.requireActual('@/db/native.web')` and similar for non-device
+  modules, and a selector for the device list only would be easy to add later if it is ever abused.
+- **Merge order (review round 1): this ticket merges first.** The other branches developed in parallel must
+  fix the following when they rebase on it, or `make lint` fails (compared against 2b9975b, review round 2):
+  - `feat/migrations`: `db-native.test.ts` imports `expo-crypto`, `expo-secure-store` and op-sqlite's
+    `open`; all three go to `jest.requireMock`.
+  - `feat/gtin14`, `feat/data-extraction-rules`, `feat/privacy-hardening`: only the `db-native.test.ts`
+    imports (`expo-crypto`, `expo-secure-store`) go to `jest.requireMock`.
+  - `feat/app-lock`: `src/lock/native.ts` imports `expo-crypto`, `expo-local-authentication` and
+    `expo-secure-store`; these move behind `src/platform/` (`biometrics.device.ts`, a secret store from
+    `createSecretStore`, and random bytes in the platform layer).
+  - `feat/encrypted-export`: `src/backup/native.ts` imports `expo-crypto` and `expo-file-system`; file
+    access moves behind `src/platform/files`, random bytes behind the platform layer.
+  - `feat/weight-units`: `src/units/preference-file.ts` imports `expo-file-system`; it moves to `files`
+    from `@/platform`.
+  - Every branch touches `src/db/native.ts` and `db-native.test.ts`, so expect textual conflicts there.
+  - None of the `src/*/native.ts` files of other branches is in the allowed list: only `src/db/native.ts`
+    and `native.web.ts` are.
 - `scripts/platform-import-guard.test.js` (`make test-platform-guard`, in `make test`/`make check` and
   `npm run check`) runs the real config on snippets: every module is forbidden in `src/app`, `src/db`,
   `src/__tests__` and look-alike folders, subpaths and type imports are caught, the boundary files are
@@ -418,3 +447,12 @@ Emulator `fitness_api36` (Android 16, x86_64), APKs built from this branch after
   was read back, not regenerated. The first 16 bytes of `fitness.db` are not `SQLite format 3`. No
   `FATAL EXCEPTION`, `SIGABRT`, `NotImplementedError` or `PlatformUnavailableError` in logcat.
 - Release build: `make release-smoke` passed, 20/20 launches (10 fresh, 10 over existing data).
+- Upgrade path (review round 2): release APK of 2b9975b installed fresh and launched (`Storage: encrypted`),
+  then the release APK of this branch installed over it with `adb install -r` and launched twice: both show
+  `Storage: encrypted (SQLCipher 4.21.0 community)`, no crash in logcat. The `SecureStore.xml` MD5 could
+  not be compared: release builds are not debuggable, so `run-as` is refused, and `adb root` was not used
+  on the shared emulator. The result still shows the key was kept: `fitness.db` already existed, so the
+  provider can not create a new key (it would report `key missing`), and only the old key opens the
+  file. Both builds use the same service (`fitness-db`), options and item name, so the same Keystore alias.
+- Web build: not exported in this ticket (checked by import graph only): every `*.device.ts` has a
+  `*.device.web.ts` with the same exports (tested), and `native.web.ts` imports no device module.

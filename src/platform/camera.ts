@@ -1,7 +1,7 @@
 /**
  * Camera for the offline barcode scanner and the label (OCR) scanner.
  *
- * Status: not implemented yet. `camera.device.ts` throws `NotImplementedError`; the scanner
+ * Status: not implemented yet. `camera.device.ts` rejects with `NotImplementedError`; the scanner
  * tickets fill it in. Web (`camera.device.web.ts`) rejects. The live preview will be a
  * React component that the scanner ticket adds next to this interface; this file only
  * covers what does not need a view.

@@ -106,6 +106,21 @@ describe('require() and import() of device modules are forbidden too', () => {
   }
 
   for (const code of [
+    '// eslint-disable-next-line @typescript-eslint/no-require-imports\nexport const m = require(`expo-camera`);\n',
+    'export const load = () => import(`expo-camera`);\n',
+    'export const load = (x) => import(`expo-file-system/${x}`);\n',
+    '// eslint-disable-next-line @typescript-eslint/no-require-imports\nexport const m = (x) => require(`@op-engineering/op-sqlite/${x}`);\n',
+  ]) {
+    test(`template literal: ${code.split('\n').at(-2)}`, async () => {
+      const messages = await restrictedImports(code, 'src/app/x.tsx');
+      assert.equal(messages.length, 1);
+      assert.equal(messages[0].ruleId, 'no-restricted-syntax');
+    });
+  }
+
+  for (const code of [
+    'export const load = () => import(`expo-image`);\n',
+    'export const load = () => import(`expo-camera-like`);\n',
     "export const load = () => import('expo-camera-like');\n",
     "export const load = () => import('expo-image');\n",
     "// eslint-disable-next-line @typescript-eslint/no-require-imports\nexport const m = require('@/platform');\n",

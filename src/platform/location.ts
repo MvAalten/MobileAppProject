@@ -1,7 +1,7 @@
 /**
  * GPS location for recording runs: one fix, or a stream of fixes every 1, 3 or 5 seconds.
  *
- * Status: not implemented yet. `location.device.ts` throws `NotImplementedError`; the GPS
+ * Status: not implemented yet. `location.device.ts` rejects with `NotImplementedError`; the GPS
  * tickets (foreground service, "waiting for GPS" state, point batches) fill it in. Web
  * (`location.device.web.ts`) rejects.
  *
@@ -34,7 +34,11 @@ export type WatchOptions = {
   intervalMs: number;
 };
 
-export interface Location extends Capability {
+/**
+ * Named `GpsLocation`, not `Location`, so importing it does not shadow the DOM global
+ * `Location` (window.location's type), which the web build can see.
+ */
+export interface GpsLocation extends Capability {
   getPermission(): Promise<PermissionState>;
   /** Ask for fine location permission. Background location is not requested here. */
   requestPermission(): Promise<PermissionState>;

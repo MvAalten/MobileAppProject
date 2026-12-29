@@ -1,4 +1,7 @@
-/** Android biometrics: not implemented yet (app lock ticket). Every method throws `NotImplementedError`. */
+/**
+ * Android biometrics: not implemented yet (app lock ticket).
+ * Every method rejects with `NotImplementedError`.
+ */
 import type { Biometrics } from './biometrics';
 import { notImplemented } from './common';
 

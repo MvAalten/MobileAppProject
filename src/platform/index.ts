@@ -34,7 +34,7 @@ export type {
 } from './biometrics';
 export { biometrics } from './biometrics.device';
 
-export type { Location, LocationFix, WatchOptions } from './location';
+export type { GpsLocation, LocationFix, WatchOptions } from './location';
 export { location } from './location.device';
 
 export type { Barcode, BarcodeFormat, Camera } from './camera';

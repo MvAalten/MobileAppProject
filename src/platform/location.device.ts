@@ -1,8 +1,11 @@
-/** Android GPS: not implemented yet (GPS tickets). Every method throws `NotImplementedError`. */
+/**
+ * Android GPS: not implemented yet (GPS tickets).
+ * Every method rejects with `NotImplementedError`.
+ */
 import { notImplemented } from './common';
-import type { Location } from './location';
+import type { GpsLocation } from './location';
 
-export const location: Location = {
+export const location: GpsLocation = {
   support: 'not-implemented',
   getPermission: notImplemented('location', 'getPermission'),
   requestPermission: notImplemented('location', 'requestPermission'),

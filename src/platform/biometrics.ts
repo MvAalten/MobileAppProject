@@ -2,7 +2,7 @@
  * Biometrics for the app lock: fingerprint/face through the system prompt, with the device
  * PIN/pattern as an optional fallback. The app's own PIN is not part of this capability.
  *
- * Status: not implemented yet. `biometrics.device.ts` throws `NotImplementedError`; the app
+ * Status: not implemented yet. `biometrics.device.ts` rejects with `NotImplementedError`; the app
  * lock ticket fills it in. Web (`biometrics.device.web.ts`) rejects.
  *
  * Planned library (a plan, not a decision; the app lock ticket decides):
@@ -48,6 +48,10 @@ export type BiometricResult =
 
 export interface Biometrics extends Capability {
   getAvailability(): Promise<BiometricAvailability>;
-  /** Show the system prompt. Resolves (never rejects) for a cancel or a failed match. */
+  /**
+   * Show the system prompt. Once implemented, resolves (never rejects) for a cancel or a failed
+   * match; while `support` is not `available` it rejects (`NotImplementedError` or
+   * `PlatformUnavailableError`).
+   */
   authenticate(options: BiometricPromptOptions): Promise<BiometricResult>;
 }

@@ -21,7 +21,10 @@ export type SecretStoreOptions = {
 };
 
 export interface SecretStore extends Capability {
-  /** The value, or null if there is none (or it can no longer be decrypted). */
+  /**
+   * The value, or null if there is none or the key was invalidated; may reject with the
+   * native error.
+   */
   getItem(name: string): Promise<string | null>;
   /** Store `value`, replacing any value under the same name. */
   setItem(name: string, value: string): Promise<void>;

@@ -46,7 +46,9 @@ module.exports = defineConfig([
           ],
         },
       ],
-      // require('expo-camera') and import('expo-location') are not import declarations.
+      // require('expo-camera') and import('expo-location') are not import declarations. The
+      // template-literal selectors catch require(`expo-camera`) and import(`expo-camera/${x}`):
+      // they match the literal text before the first ${...}.
       'no-restricted-syntax': [
         'error',
         {
@@ -55,6 +57,14 @@ module.exports = defineConfig([
         },
         {
           selector: `ImportExpression[source.value=${DEVICE_MODULE_REGEX}]`,
+          message: MESSAGE,
+        },
+        {
+          selector: `CallExpression[callee.name='require'][arguments.0.type='TemplateLiteral'][arguments.0.quasis.0.value.cooked=${DEVICE_MODULE_REGEX}]`,
+          message: MESSAGE,
+        },
+        {
+          selector: `ImportExpression[source.type='TemplateLiteral'][source.quasis.0.value.cooked=${DEVICE_MODULE_REGEX}]`,
           message: MESSAGE,
         },
       ],

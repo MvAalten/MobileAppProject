@@ -1,4 +1,7 @@
-/** Android camera: not implemented yet (scanner tickets). Every method throws `NotImplementedError`. */
+/**
+ * Android camera: not implemented yet (scanner tickets).
+ * Every method rejects with `NotImplementedError`.
+ */
 import type { Camera } from './camera';
 import { notImplemented } from './common';
 
