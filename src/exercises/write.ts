@@ -36,7 +36,7 @@ export class ExerciseInputError extends Error {
   }
 }
 
-/** Thrown when an id does not exist, or when a seeded row is passed to `updateCustomExercise`. */
+/** Thrown when an id does not exist. (A seeded row passed to `updateCustomExercise` gets `ExerciseNotCustomError`.) */
 export class ExerciseNotFoundError extends Error {
   constructor(id: string) {
     super(`No exercise with id ${id}.`);
@@ -126,21 +126,27 @@ function checkTermList(values: unknown, field: string, minimum: number): string[
 function checkInstructions(value: unknown): string {
   if (value === undefined || value === null) return '';
   if (typeof value !== 'string') throw new ExerciseInputError('Instructions must be text.');
-  if (codePointLength(value) > INSTRUCTIONS_MAX_LENGTH) {
+  const trimmed = value.trim();
+  if (codePointLength(trimmed) > INSTRUCTIONS_MAX_LENGTH) {
     throw new ExerciseInputError(`Instructions must be at most ${INSTRUCTIONS_MAX_LENGTH} characters.`);
   }
-  return value;
+  return trimmed;
 }
 
 /** Validates and normalises the whole input; throws `ExerciseInputError` on the first problem. */
 export function validateCustomExercise(input: CustomExerciseInput) {
+  const primaryMuscles = checkTermList(input.primaryMuscles, 'Primary muscles', 1);
+  const secondaryMuscles = input.secondaryMuscles === undefined
+    ? []
+    : checkTermList(input.secondaryMuscles, 'Secondary muscles', 0);
+  if (secondaryMuscles.some((muscle) => primaryMuscles.includes(muscle))) {
+    throw new ExerciseInputError('A muscle cannot be both primary and secondary.');
+  }
   return {
     name: checkName(input.name),
     category: checkCategory(input.category),
-    primaryMuscles: checkTermList(input.primaryMuscles, 'Primary muscles', 1),
-    secondaryMuscles: input.secondaryMuscles === undefined
-      ? []
-      : checkTermList(input.secondaryMuscles, 'Secondary muscles', 0),
+    primaryMuscles,
+    secondaryMuscles,
     equipment: checkTerm(input.equipment, 'Equipment'),
     instructions: checkInstructions(input.instructions),
   };

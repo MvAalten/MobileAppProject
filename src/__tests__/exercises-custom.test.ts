@@ -121,6 +121,34 @@ describe('create and validate a custom exercise', () => {
     sql.close();
   });
 
+  it('counts code points, not UTF-16 units: 41 emoji is a valid 41-character name', async () => {
+    const sql = await openLibrary();
+    await expect(createCustomExercise(sql, { ...valid, name: '😀'.repeat(41) }, { now: CREATED })).resolves.toMatch(
+      /^custom-/,
+    );
+    await expect(createCustomExercise(sql, { ...valid, name: '😀'.repeat(81) })).rejects.toThrow('at most 80');
+    sql.close();
+  });
+
+  it('accepts exactly 4000 instructions, and trims surrounding whitespace before counting', async () => {
+    const sql = await openLibrary();
+    await expect(createCustomExercise(sql, { ...valid, instructions: 'x'.repeat(4000) }, { now: CREATED })).resolves.toMatch(
+      /^custom-/,
+    );
+    await expect(createCustomExercise(sql, { ...valid, instructions: `   ${'x'.repeat(3999)}   ` }, { now: CREATED })).resolves.toMatch(
+      /^custom-/,
+    );
+    sql.close();
+  });
+
+  it('rejects a muscle listed as both primary and secondary', async () => {
+    const sql = await openLibrary();
+    await expect(
+      createCustomExercise(sql, { ...valid, primaryMuscles: ['chest'], secondaryMuscles: ['chest'] }),
+    ).rejects.toThrow('both primary and secondary');
+    sql.close();
+  });
+
   it('rejects instructions over 4000 characters', async () => {
     const sql = await openLibrary();
     await expect(createCustomExercise(sql, { ...valid, instructions: 'x'.repeat(4001) })).rejects.toThrow(
@@ -150,6 +178,18 @@ describe('update a custom exercise', () => {
       archived: true,
       createdAt: CREATED,
     });
+    sql.close();
+  });
+
+  it('refuses a row with a custom- id that the seed created (source is not custom)', async () => {
+    const sql = await openLibrary();
+    await sql.execute(
+      "INSERT INTO exercises (id, name, category, primary_muscles, secondary_muscles, equipment, instructions, source, archived, created_at) VALUES ('custom-looking', 'Seeded look-alike', 'strength', '[\"chest\"]', '[]', 'barbell', '', 'free-exercise-db', 0, '2030-01-01T00:00:00.000Z')",
+    );
+    await expect(updateCustomExercise(sql, 'custom-looking', { ...valid, name: 'Renamed' })).rejects.toThrow(
+      ExerciseNotCustomError,
+    );
+    expect((await getExercise(sql, 'custom-looking'))?.name).toBe('Seeded look-alike');
     sql.close();
   });
 
