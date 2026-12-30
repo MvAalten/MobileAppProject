@@ -39,6 +39,8 @@ interface IsRestrictedVector {
   gtin14: string;
   restricted?: boolean;
   error?: boolean;
+  /** Digits of the scanned code (RCN-8 needs 8); defaults to 14. */
+  digits?: number;
 }
 interface Vectors {
   normalise: NormaliseVector[];
