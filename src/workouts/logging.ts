@@ -272,7 +272,7 @@ async function newId(prefix: string, randomBytes: RandomBytes = deviceCrypto.ran
   return `${prefix}${hex(bytes)}`;
 }
 
-function numberOrNull(value: unknown): number | null {
+export function numberOrNull(value: unknown): number | null {
   return value === null || value === undefined ? null : Number(value);
 }
 
@@ -372,6 +372,16 @@ export async function logSet(
 /** A new set id (`wrs-` + 32 hex). Used by `logSet` and by the history copy. */
 export function newSetId(randomBytes?: RandomBytes): Promise<string> {
   return newId(SET_ID_PREFIX, randomBytes);
+}
+
+/** A new workout id (`wrk-` + 32 hex). Used by the workout copy (`copy-workout.ts`). */
+export function newWorkoutId(randomBytes?: RandomBytes): Promise<string> {
+  return newId(WORKOUT_ID_PREFIX, randomBytes);
+}
+
+/** A new workout entry id (`wrx-` + 32 hex). Used by the workout copy (`copy-workout.ts`). */
+export function newWorkoutExerciseId(randomBytes?: RandomBytes): Promise<string> {
+  return newId(WORKOUT_EXERCISE_ID_PREFIX, randomBytes);
 }
 
 /**
