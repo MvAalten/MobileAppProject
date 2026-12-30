@@ -266,7 +266,7 @@ describe('openDatabase: migrations', () => {
     expect(db.schemaVersion).toBe(LATEST_SCHEMA_VERSION);
     const sql = connection.execute.mock.calls.map((call) => call[0]);
     expect(sql.indexOf('PRAGMA journal_mode = WAL')).toBeLessThan(sql.indexOf('PRAGMA wal_checkpoint(TRUNCATE)'));
-    expect(files.copyDatabase).toHaveBeenCalledWith('fitness.db', 'fitness.db.pre-v4.bak.tmp');
+    expect(files.copyDatabase).toHaveBeenCalledWith('fitness.db', 'fitness.db.pre-v5.bak.tmp');
     expect(connection.transaction).toHaveBeenCalledTimes(LATEST_SCHEMA_VERSION);
     expect(connection.close).not.toHaveBeenCalled();
   });
@@ -294,7 +294,7 @@ describe('openDatabase: migrations', () => {
     const error = await openDatabase(KEY, { files }).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(DatabaseMigrationError);
     expect((error as Error).message).toBe(
-      'Could not back up fitness.db before updating it to schema v4. Nothing was changed.',
+      'Could not back up fitness.db before updating it to schema v5. Nothing was changed.',
     );
     expect(connection.close).toHaveBeenCalledTimes(1);
     expect(connection.transaction).not.toHaveBeenCalled();

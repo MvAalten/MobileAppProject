@@ -1,7 +1,8 @@
 /**
  * Workout logging: a workout is a session on a date. It has ordered exercises, and each exercise
  * has ordered sets. Every set is written by its own call (`logSet`), so a crash loses nothing.
- * Schema: migration 0004 (`workouts`, `workout_exercises`, `workout_sets`).
+ * Schema: migration 0004 (`workouts`, `workout_exercises`, `workout_sets`); superset groups are
+ * migration 0005 (`workout_exercises.superset_group`, written by `src/workouts/supersets.ts`).
  *
  * Units: every weight is stored in kg (`weight_kg`). The value and unit the user entered are kept
  * (`entered_weight`, `entered_unit`). lbs convert with 1 lb = 0.45359237 kg, rounded to 0.01 kg, but
@@ -11,7 +12,7 @@
  * `archived: true`. An exercise must exist when it is added. The same exercise may appear more than
  * once in a workout.
  *
- * The only hard delete is `deleteSet`, which deletes one set. Workouts and exercises are never
+ * In this file, the only hard delete is `deleteSet`, which deletes one set. Workouts and exercises are never
  * deleted. The app connection does not enable SQLite foreign keys, so nothing here relies on cascades.
  */
 import { deviceCrypto } from '@/platform';
@@ -107,6 +108,8 @@ export type LoggedExercise = {
   /** The exercise's current name. */
   name: string;
   archived: boolean;
+  /** The superset group this entry is in (see `src/workouts/supersets.ts`), or null when it is in none. */
+  supersetGroup: number | null;
   sets: LoggedSet[];
 };
 
@@ -434,7 +437,7 @@ export async function updateSet(sql: Sql, setId: string, input: SetInput): Promi
 }
 
 /**
- * Deletes one set. This is the only hard delete in workout logging. It never deletes a workout or an
+ * Deletes one set. This is the only hard delete in this file (template deletion lives in templates.ts). It never deletes a workout or an
  * exercise entry, and it does not renumber the other sets (their positions keep their order).
  */
 export async function deleteSet(sql: Sql, setId: string): Promise<void> {
@@ -469,7 +472,7 @@ export async function getWorkout(sql: Reader, id: string): Promise<Workout | nul
   if (!row) return null;
 
   const entries = await sql.execute(
-    `SELECT we.id, we.position, we.exercise_id, x.name, x.archived
+    `SELECT we.id, we.position, we.exercise_id, we.superset_group, x.name, x.archived
        FROM workout_exercises we
        LEFT JOIN exercises x ON x.id = we.exercise_id
       WHERE we.workout_id = ?
@@ -509,6 +512,7 @@ export async function getWorkout(sql: Reader, id: string): Promise<Workout | nul
         exerciseId: String(entry.exercise_id),
         name: entry.name,
         archived: entry.archived === 1,
+        supersetGroup: entry.superset_group === null ? null : Number(entry.superset_group),
         sets: setsByEntry.get(entryId) ?? [],
       };
     }),

@@ -98,9 +98,9 @@ describe('migration 0003 (workout templates)', () => {
 describe('migration 0004 (workout logging)', () => {
   const logging = MIGRATIONS.find((m) => m.name === 'workout_logging');
 
-  it('is version 4, is the latest schema, and the list validates', () => {
+  it('is version 4 and the list validates', () => {
     expect(logging?.version).toBe(4);
-    expect(LATEST_SCHEMA_VERSION).toBe(4);
+    expect(MIGRATIONS.map((m) => m.version)).toContain(4);
     expect(() => validateMigrations(MIGRATIONS)).not.toThrow();
   });
 
@@ -199,6 +199,97 @@ describe('migration 0004 (workout logging)', () => {
         "INSERT INTO workout_sets (id, workout_exercise_id, position, set_type, reps, weight_kg, entered_weight, entered_unit, completed_at, created_at) VALUES ('s2', 'we', 0, 'normal', 5, 60, 60, 'kg', '2026-03-01', '2026-03-01')",
       ),
     ).rejects.toThrow(/UNIQUE constraint/);
+    sql.close();
+  });
+});
+
+describe('migration 0005 (superset group)', () => {
+  const supersets = MIGRATIONS.find((m) => m.name === 'superset_group');
+  const ENTRY_COLUMNS = ['id', 'workout_id', 'position', 'exercise_id', 'created_at', 'superset_group'];
+
+  it('is version 5, is the latest schema, and the list validates', () => {
+    expect(supersets?.version).toBe(5);
+    expect(LATEST_SCHEMA_VERSION).toBe(5);
+    expect(() => validateMigrations(MIGRATIONS)).not.toThrow();
+  });
+
+  it('on a fresh database adds a nullable superset_group column, and version 5', async () => {
+    const sql = openMemorySql();
+    await applyUpTo(sql, 5);
+
+    const info = (await sql.execute('PRAGMA table_info(workout_exercises)')).rows;
+    expect(info.map((r) => r.name)).toEqual(ENTRY_COLUMNS);
+    const column = info.find((r) => r.name === 'superset_group');
+    expect(column).toMatchObject({ type: 'INTEGER', notnull: 0, dflt_value: null });
+
+    const strict = await sql.execute(
+      "SELECT strict FROM pragma_table_list WHERE name = 'workout_exercises'",
+    );
+    expect(strict.rows[0]?.strict).toBe(1);
+
+    await sql.execute("INSERT INTO workouts (id, started_at, created_at) VALUES ('w', '2026-03-01', '2026-03-01')");
+    await sql.execute(
+      "INSERT INTO workout_exercises (id, workout_id, position, exercise_id, created_at) VALUES ('we', 'w', 0, '3_4_Sit-Up', '2026-03-01')",
+    );
+    expect((await sql.execute("SELECT superset_group FROM workout_exercises WHERE id = 'we'")).rows[0]?.superset_group).toBeNull();
+    await expect(
+      sql.execute("UPDATE workout_exercises SET superset_group = 0 WHERE id = 'we'"),
+    ).rejects.toThrow(/CHECK constraint/);
+    await sql.execute("UPDATE workout_exercises SET superset_group = 1 WHERE id = 'we'");
+
+    expect(await userVersion(sql)).toBe(5);
+    sql.close();
+  });
+
+  it('upgrades a version 4 database: existing entries and sets are unchanged, and superset_group is NULL', async () => {
+    const sql = openMemorySql();
+    await applyUpTo(sql, 4);
+    await sql.execute("INSERT INTO workouts (id, started_at, created_at) VALUES ('w', '2026-03-01', '2026-03-01')");
+    await sql.execute(
+      "INSERT INTO workout_exercises (id, workout_id, position, exercise_id, created_at) VALUES ('we1', 'w', 0, '3_4_Sit-Up', '2026-03-01'), ('we2', 'w', 1, '3_4_Sit-Up', '2026-03-01')",
+    );
+    await sql.execute(
+      "INSERT INTO workout_sets (id, workout_exercise_id, position, set_type, reps, weight_kg, entered_weight, entered_unit, completed_at, created_at) VALUES ('s1', 'we1', 0, 'normal', 5, 60, 60, 'kg', '2026-03-01', '2026-03-01')",
+    );
+    const before = (await sql.execute('SELECT * FROM workout_sets ORDER BY id')).rows;
+
+    await applyUpTo(sql, 5, 5);
+
+    expect(await userVersion(sql)).toBe(5);
+    expect(
+      (await sql.execute('SELECT id, position, superset_group FROM workout_exercises ORDER BY id')).rows,
+    ).toEqual([
+      { id: 'we1', position: 0, superset_group: null },
+      { id: 'we2', position: 1, superset_group: null },
+    ]);
+    expect((await sql.execute('SELECT * FROM workout_sets ORDER BY id')).rows).toEqual(before);
+    sql.close();
+  });
+
+  it('rolls back the column and the version when the migration fails', async () => {
+    const sql = openMemorySql();
+    await applyUpTo(sql, 4);
+    let alters = 0;
+    const failing = {
+      execute: async (text: string, params?: (string | number | null)[]) => {
+        if (text.startsWith('ALTER TABLE workout_exercises ADD COLUMN superset_group')) {
+          alters += 1;
+          throw new Error('disk full');
+        }
+        return sql.execute(text, params);
+      },
+    };
+    await expect(
+      sql.transaction(async (tx) => {
+        await supersets!.up(failing);
+        await tx.execute('PRAGMA user_version = 5');
+      }),
+    ).rejects.toThrow('disk full');
+
+    expect(alters).toBe(1);
+    expect(await userVersion(sql)).toBe(4);
+    const info = (await sql.execute('PRAGMA table_info(workout_exercises)')).rows.map((r) => r.name);
+    expect(info).not.toContain('superset_group');
     sql.close();
   });
 });
