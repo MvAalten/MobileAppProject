@@ -1030,7 +1030,7 @@ Pure state machine in `src/workouts/restTimer.ts`, with no UI, no schema change 
 ### Bounds
 
 - `startRest`: a whole number of seconds from 5 to 1800. Anything else (4, 1801, 60.5, NaN) throws `RestTimerInputError`.
-- `extendRest`: adds a whole number from 1 to 600 seconds. A total above 1800 is refused. The extension counts from the original end, not from `nowMs`.
+- `extendRest(state, seconds, nowMs)`: adds a whole number from 1 to 600 seconds. A total above 1800 is refused. The extension counts from the original end, not from `nowMs`. A rest that has already finished at `nowMs` is refused, so the record never claims time that was not given.
 - `extendRest` refuses a skipped rest. `skipRest` is final.
 - `nowMs` must be a finite number, or the call throws `RestTimerInputError`.
 

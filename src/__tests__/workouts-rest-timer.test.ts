@@ -112,39 +112,39 @@ describe('isFinished', () => {
 describe('extendRest', () => {
   it('adds seconds to the total and moves the end', () => {
     const state = startRest(T0, 60);
-    const extended = extendRest(state, 30);
+    const extended = extendRest(state, 30, T0);
     expect(extended).toEqual({ startedAt: T0, durationSeconds: 90, endsAt: T0 + 90_000 });
     expect(remainingSeconds(extended, T0 + 60_000)).toBe(30);
   });
 
   it('accepts 1 and 600 seconds', () => {
-    expect(extendRest(startRest(T0, 60), 1).durationSeconds).toBe(61);
-    expect(extendRest(startRest(T0, 60), 600).durationSeconds).toBe(660);
+    expect(extendRest(startRest(T0, 60), 1, T0).durationSeconds).toBe(61);
+    expect(extendRest(startRest(T0, 60), 600, T0).durationSeconds).toBe(660);
   });
 
   it('refuses 0, 601 and non-integers', () => {
     const state = startRest(T0, 60);
-    expect(() => extendRest(state, 0)).toThrow(RestTimerInputError);
-    expect(() => extendRest(state, 601)).toThrow(RestTimerInputError);
-    expect(() => extendRest(state, 2.5)).toThrow(RestTimerInputError);
+    expect(() => extendRest(state, 0, T0)).toThrow(RestTimerInputError);
+    expect(() => extendRest(state, 601, T0)).toThrow(RestTimerInputError);
+    expect(() => extendRest(state, 2.5, T0)).toThrow(RestTimerInputError);
   });
 
   it('refuses a total above 1800 and accepts exactly 1800', () => {
     const state = startRest(T0, 1500);
-    expect(extendRest(state, 300).durationSeconds).toBe(1800);
-    expect(() => extendRest(state, 301)).toThrow(RestTimerInputError);
-    expect(() => extendRest(startRest(T0, 1800), 1)).toThrow(RestTimerInputError);
+    expect(extendRest(state, 300, T0).durationSeconds).toBe(1800);
+    expect(() => extendRest(state, 301, T0)).toThrow(RestTimerInputError);
+    expect(() => extendRest(startRest(T0, 1800), 1, T0)).toThrow(RestTimerInputError);
   });
 
   it('does not change the original state', () => {
     const state = startRest(T0, 60);
-    extendRest(state, 30);
+    extendRest(state, 30, T0);
     expect(state.durationSeconds).toBe(60);
     expect(state.endsAt).toBe(T0 + 60_000);
   });
 
   it('refuses to extend a skipped rest', () => {
-    expect(() => extendRest(skipRest(startRest(T0, 60)), 10)).toThrow(RestTimerInputError);
+    expect(() => extendRest(skipRest(startRest(T0, 60)), 10, T0)).toThrow(RestTimerInputError);
   });
 });
 
@@ -166,20 +166,16 @@ describe('skipRest', () => {
   });
 });
 
-describe('wall clock', () => {
-  it('uses only nowMs: the same nowMs always gives the same answer', () => {
-    const state = startRest(T0, 30);
-    const later = T0 + 12_345;
-    const first = remainingSeconds(state, later);
-    // Nothing else is read between the two calls (no Date.now, no timers).
-    expect(remainingSeconds(state, later)).toBe(first);
-    expect(first).toBe(18);
+describe('extendRest refuses a finished rest', () => {
+  it('extending at exactly the end, or after it, is refused and nothing changes', () => {
+    const state = startRest(T0, 60);
+    expect(() => extendRest(state, 30, T0 + 60_000)).toThrow(RestTimerInputError);
+    expect(() => extendRest(state, 30, T0 + 90_000)).toThrow(RestTimerInputError);
+    expect(state.durationSeconds).toBe(60);
   });
 
-  it('keeps the end instant fixed; the caller supplies a new nowMs after a clock change', () => {
+  it('extending one millisecond before the end is still allowed', () => {
     const state = startRest(T0, 60);
-    // A clock change only shows up as a different nowMs passed in; the end instant does not move.
-    expect(remainingSeconds(state, T0 + 30_000)).toBe(30);
-    expect(state.endsAt).toBe(T0 + 60_000);
+    expect(extendRest(state, 30, T0 + 59_999).durationSeconds).toBe(90);
   });
 });

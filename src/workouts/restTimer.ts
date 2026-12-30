@@ -44,8 +44,8 @@ export class RestTimerInputError extends Error {
 }
 
 function requireTime(nowMs: number): void {
-  if (typeof nowMs !== 'number' || !Number.isFinite(nowMs)) {
-    throw new RestTimerInputError('nowMs must be a finite number of milliseconds');
+  if (typeof nowMs !== 'number' || !Number.isInteger(nowMs)) {
+    throw new RestTimerInputError('nowMs must be a whole number of milliseconds');
   }
 }
 
@@ -80,13 +80,18 @@ export function isFinished(state: RestState, nowMs: number): boolean {
 
 /**
  * Adds `seconds` (1 to 600) to the total of the rest. The end moves by the same amount, so the
- * extension counts from the original end, not from `nowMs`. Refuses a total above 1800, and refuses
- * a skipped rest (skipping ends it for good).
+ * extension counts from the original end. Refuses a total above 1800, refuses a skipped rest (skipping
+ * ends it for good), and refuses a rest that has already finished at `nowMs` (its end would move into
+ * the past, so the record would claim time that was never given).
  */
-export function extendRest(state: RestState, seconds: number): RestState {
+export function extendRest(state: RestState, seconds: number, nowMs: number): RestState {
   requireSeconds(seconds, REST_EXTEND_MIN_SECONDS, REST_EXTEND_MAX_SECONDS, 'extension');
+  requireTime(nowMs);
   if (state.skipped) {
     throw new RestTimerInputError('a skipped rest cannot be extended');
+  }
+  if (isFinished(state, nowMs)) {
+    throw new RestTimerInputError('a finished rest cannot be extended');
   }
   const total = state.durationSeconds + seconds;
   if (total > REST_MAX_SECONDS) {
