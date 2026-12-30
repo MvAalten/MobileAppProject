@@ -43,7 +43,8 @@ export async function deleteWorkout(
   workoutId: string,
   options: DeleteWorkoutOptions,
 ): Promise<DeleteWorkoutResult> {
-  if (options.confirm !== true) {
+  // Optional chain on purpose: a call with no options object must give the WorkoutInputError refusal.
+  if (options?.confirm !== true) {
     throw new WorkoutInputError('Deleting a workout must be confirmed (confirm: true).');
   }
 
