@@ -1233,3 +1233,57 @@ Data and API only, no screen. The user adds a food that is not in the bundled da
 - `foods-custom.test.ts`: create and read back, name bounds, nutrient and kcal bounds, macro sum, NULL versus zero, barcode normalisation, restricted and invalid codes, duplicate barcode (also against archived foods), update (only the given fields, a bad value writes nothing), archive and unarchive, no delete export.
 - `foods-migration.test.ts`: fresh install (columns, STRICT, index, CHECKs), upgrade from version 5 with exercises and workouts unchanged, rollback on a failing statement.
 - `foods-device-free.test.ts`: the module loads with `@/platform` mocked to throw.
+
+## Ticket: food diary
+
+Data and API only, no screen. The user logs a food on a day in grams. Code: `src/food/diary.ts`. Schema: migration 0007.
+
+### Schema: migration 0007
+
+- `food_diary_entries` (STRICT): `id` TEXT primary key (`fd-` plus 32 hex); `day` TEXT as YYYY-MM-DD, checked by a GLOB in the table; `food_id` TEXT; `food_source` TEXT with `IN ('custom')`; `grams` REAL with `> 0 AND <= 5000`; `portion_label` TEXT NULL with at most 40 characters; `created_at` TEXT.
+- Index `food_diary_entries_day` on `day`.
+- No foreign key. The app does not enable SQLite foreign keys, and a food is never deleted, so the reference cannot dangle. Nothing about the food is copied into an entry; name and values are read from the food table when the diary is read.
+- Migrations 0001 to 0006 are unchanged.
+
+### Calendar day
+
+- `day` is the local calendar day as YYYY-MM-DD. A value must be a real calendar date: 2026-02-31 is refused with "Day must be a real calendar date". The check is the same one `records.ts` uses (a `Date` round trip), written again here because `records.ts` imports the workout logging module and with it the device platform.
+- Creation time is a UTC timestamp, as for the other logs. The time-zone rule for late-night entries is not part of this ticket.
+
+### Foods and sources
+
+- An entry points at a food by `food_id` and `food_source`. Only `custom` exists. The lookup is a switch on the source, so a later source adds one case there. The `CHECK` on `food_source` cannot be widened in place in SQLite, so a second source needs a migration that rebuilds the table.
+- An archived food cannot get a new entry and cannot be copied. An entry of a food archived later still reads, edits and deletes.
+
+### NULL means "not given", never zero
+
+- An entry's value is the food's value per 100 g times grams over 100. If the food gives no value (NULL), the entry's value is NULL. Nothing is counted as zero.
+- A day total is NULL when any entry of the day contributes NULL for that nutrient. Each total also carries `entriesWithValue`, the count of entries that have the value. A day with entries and no value for a nutrient shows total NULL and count 0, for example.
+- An empty day has totals of 0 with count 0: no entry exists that could be unknown.
+- The day status difference is NULL when the total is NULL or no goal is set.
+
+### Rounding
+
+- Entry values and totals are rounded to one decimal with `Math.round(x * 10) / 10` for display only. Totals are summed from the unrounded values, then rounded. Stored grams and food values are not changed.
+
+### Calorie goal: stored in `app_meta`
+
+- The goal is stored as the `app_meta` row `kcal_goal`, not in a new table. It is one device-local value, and `app_meta` already holds the weight unit preference (`units-preference.ts`), so the same access pattern works with no extra schema.
+- Accepted: a whole number from 500 to 10000. `null` clears it (the row is deleted), so an unset goal reads as null. Anything else is refused with a message, and the old goal stays.
+
+### Copy a day
+
+- `copyDay` copies every entry of the source day into the target day as new entries, in the source's creation order, with the same food, grams and portion label. Each copy gets a new id and the time of the copy as `created_at`.
+- It is one transaction. Every food of the source day is checked before the first insert. An archived (or missing) food refuses the whole copy with a message that names the food, and nothing is written.
+- The source day is not changed. The source day equal to the target day is refused. Entries already on the target day are kept, and the copies are added after them.
+
+### Deleting an entry
+
+- `deleteEntry` deletes one diary entry. This is the user's own choice, the same kind of delete as `deleteSet`. It never deletes or changes a food. The module exports no function that deletes a food.
+- `updateEntry` changes grams and/or the portion label. An omitted field is left as it is; `portionLabel: null` clears it.
+
+### Tests
+
+- `foods-diary.test.ts`: logging (scaling, NULL, sums, calendar day, grams bounds and decimals, archived and missing food, portion label), list order and display rounding, update and delete (one entry only, the food stays), copy (order, source unchanged, refusal writes nothing), calorie goal (bounds, clear, storage key), day status with unknown totals, and no food-delete export.
+- `foods-diary-migration.test.ts`: fresh install (columns, STRICT, index, CHECKs), upgrade from version 6 with foods and app_meta unchanged, rollback on a failing statement.
+- `foods-diary-device-free.test.ts`: the module loads with `@/platform` mocked to throw.
