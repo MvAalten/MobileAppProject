@@ -63,7 +63,7 @@ def test_shared_is_restricted_vectors(v):
         with pytest.raises(ValueError):
             is_restricted_code(v["gtin14"])
     else:
-        assert is_restricted_code(v["gtin14"]) is v["restricted"]
+        assert is_restricted_code(v["gtin14"], v.get("digits", 14)) is v["restricted"]
 
 
 def test_vectors_cover_every_kind_and_length():

@@ -89,14 +89,16 @@ export function expandUpcE(raw: string): string | null {
 
 /**
  * True for restricted circulation numbers: in-store, weighed or priced items, not products.
- * Throws unless gtin14 is exactly 14 ASCII digits.
+ * `digits` is the length of the code as scanned (8, 12, 13 or 14): RCN-8 is a GTIN-8 rule, so a
+ * 12-digit UPC-A with leading zeros is never read as one. Throws unless gtin14 is exactly
+ * 14 ASCII digits.
  */
-export function isRestrictedCode(gtin14: string): boolean {
+export function isRestrictedCode(gtin14: string, digits: number = 14): boolean {
   if (gtin14.length !== 14 || !isAsciiDigits(gtin14)) {
     throw new Error('gtin14 must be exactly 14 ASCII digits');
   }
   if (gtin14[0] !== '0') return false; // indicator digit: a trade-item group, never an RCN
-  if (gtin14.startsWith('000000')) return gtin14[6] === '0' || gtin14[6] === '2'; // RCN-8
+  if (digits === 8 && gtin14.startsWith('000000')) return gtin14[6] === '0' || gtin14[6] === '2'; // RCN-8
   const prefix = gtin14.slice(1, 3); // GS1 prefix of the GTIN-13 (a GTIN-12 reads as "0" + UPC-A)
   return prefix === '02' || prefix === '04' || (prefix >= '20' && prefix <= '29');
 }
@@ -115,7 +117,7 @@ export function classifyBarcode(raw: string, options: NormaliseOptions = {}): Ba
   if (!GTIN_LENGTHS.has(digits.length) || !isAsciiDigits(digits)) return invalid;
   const gtin14 = digits.padStart(14, '0');
   if (gtin14 === '00000000000000' || !checkDigitOk(gtin14)) return invalid;
-  return { kind: isRestrictedCode(gtin14) ? 'restricted' : 'product', gtin14 };
+  return { kind: isRestrictedCode(gtin14, digits.length) ? 'restricted' : 'product', gtin14 };
 }
 
 /** The barcode as a 14-digit GTIN, or null if it is invalid or a restricted code. */

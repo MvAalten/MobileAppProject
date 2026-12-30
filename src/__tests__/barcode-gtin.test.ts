@@ -98,7 +98,7 @@ describe('shared GTIN vectors', () => {
     if (v.error) {
       expect(() => isRestrictedCode(v.gtin14)).toThrow(Error);
     } else {
-      expect(isRestrictedCode(v.gtin14)).toBe(v.restricted);
+      expect(isRestrictedCode(v.gtin14, v.digits ?? 14)).toBe(v.restricted);
     }
   });
 });

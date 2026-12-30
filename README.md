@@ -279,6 +279,7 @@ adb -e emu finger touch 1                                   # repeat until "Fing
 
 In the app's fingerprint prompt, `adb -e emu finger touch 1` is the finger. To start over after a
 forgotten PIN on the emulator: `adb shell pm clear com.mvaalten.healthapp` (deletes all app data).
+
 ## Barcodes (GTIN-14)
 
 Barcodes are stored and looked up as 14-digit GTINs. The same rules exist twice: `src/barcode/gtin.ts`

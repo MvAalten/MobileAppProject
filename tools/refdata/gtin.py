@@ -67,16 +67,18 @@ def expand_upce(raw: str) -> str | None:
     return upca if check_digit_ok(upca) else None
 
 
-def is_restricted_code(gtin14: str) -> bool:
+def is_restricted_code(gtin14: str, digits: int = 14) -> bool:
     """True for restricted circulation numbers: in-store, weighed or priced items, not products.
 
+    `digits` is the length of the code as scanned (8, 12, 13 or 14): RCN-8 is a GTIN-8 rule, so a
+    12-digit UPC-A with leading zeros is never read as one.
     Raises ValueError unless gtin14 is exactly 14 ASCII digits.
     """
     if len(gtin14) != 14 or not _is_ascii_digits(gtin14):
         raise ValueError("gtin14 must be exactly 14 ASCII digits")
     if gtin14[0] != "0":
         return False  # GTIN-14 with an indicator digit: a trade-item group, never an RCN
-    if gtin14.startswith("000000"):
+    if digits == 8 and gtin14.startswith("000000"):
         return gtin14[6] in "02"  # GTIN-8: RCN-8 prefixes 0 and 2
     prefix = gtin14[1:3]  # GS1 prefix of the GTIN-13 (a GTIN-12 reads as "0" + UPC-A)
     return prefix in ("02", "04") or "20" <= prefix <= "29"
@@ -96,7 +98,7 @@ def classify_barcode(raw: str, *, upc_e: bool = False) -> tuple[Kind, str | None
     gtin = digits.zfill(14)
     if gtin == "0" * 14 or not check_digit_ok(gtin):
         return "invalid", None
-    if is_restricted_code(gtin):
+    if is_restricted_code(gtin, len(digits)):
         return "restricted", gtin
     return "product", gtin
 

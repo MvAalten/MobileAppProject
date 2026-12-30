@@ -491,6 +491,18 @@
       "upcE": true,
       "kind": "invalid",
       "gtin14": null
+    },
+    {
+      "note": "UPC-A with leading zeros is a product, not an RCN-8",
+      "input": "000023456785",
+      "kind": "product",
+      "gtin14": "00000023456785"
+    },
+    {
+      "note": "UPC-A with leading zeros is a product, not an RCN-8 (second case)",
+      "input": "000001234565",
+      "kind": "product",
+      "gtin14": "00000001234565"
     }
   ],
   "upcE": [
@@ -703,7 +715,8 @@
     {
       "note": "EAN-8 prefix 2",
       "gtin14": "00000021234569",
-      "restricted": true
+      "restricted": true,
+      "digits": 8
     },
     {
       "note": "EAN-8 prefix 9",

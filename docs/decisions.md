@@ -731,6 +731,7 @@ Format: [docs/backup-format.md](backup-format.md). Code: `src/backup/`, `src/com
 - iOS: the module has no iOS target yet (`expo-module.config.json` lists Android only); the same C files would compile there.
 - Import (separate ticket): `decryptBackup` and `parseBackup` already return the error codes the import flow needs.
 - Real-phone KDF timing, see above.
+
 ## Ticket: GTIN-14 normalisation
 
 The app (`src/barcode/gtin.ts`) and the reference-data build (`tools/refdata/gtin.py`) must turn a barcode into the same GTIN-14, or a scanned code never matches `off_nl.db`.
@@ -741,7 +742,7 @@ The app (`src/barcode/gtin.ts`) and the reference-data build (`tools/refdata/gti
 - **GS1 mod-10 check digit**, computed on the 14-digit form (leading zeros do not change it).
 - **All-zero codes are invalid** (new). Their check digit is 0, so the old helper accepted `00000000` as a product.
 - **Only ASCII whitespace around the code is stripped** (space, tab, CR, LF, VT, FF) (new). Python's `str.strip()` and JS `trim()` strip different Unicode sets (JS strips the BOM, Python does not), so both now strip the same explicit set. A no-break space or BOM makes the code invalid.
-- **Every rule looks at the GTIN-14 form only**, never at the input length. So UPC-A `036000291452`, EAN-13 `0036000291452` and GTIN-14 `00036000291452` always give the same answer, as GS1 says they are the same GTIN.
+- **The GTIN rules look at the GTIN-14 form**, so UPC-A `036000291452`, EAN-13 `0036000291452` and GTIN-14 `00036000291452` always give the same answer, as GS1 says they are the same GTIN. The one exception is RCN-8 (a GTIN-8 rule): it applies only when the scanned code had 8 digits. A 12-digit UPC-A with leading zeros, such as `000023456785`, is a product, not an RCN-8, so the classifier passes the digit count in.
 
 ### Weighed and in-store codes: flagged, and never a product id
 
