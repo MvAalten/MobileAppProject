@@ -207,9 +207,9 @@ describe('migration 0005 (superset group)', () => {
   const supersets = MIGRATIONS.find((m) => m.name === 'superset_group');
   const ENTRY_COLUMNS = ['id', 'workout_id', 'position', 'exercise_id', 'created_at', 'superset_group'];
 
-  it('is version 5, is the latest schema, and the list validates', () => {
+  it('is version 5 and the list validates', () => {
     expect(supersets?.version).toBe(5);
-    expect(LATEST_SCHEMA_VERSION).toBe(5);
+    expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(5);
     expect(() => validateMigrations(MIGRATIONS)).not.toThrow();
   });
 

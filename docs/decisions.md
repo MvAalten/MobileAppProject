@@ -1183,3 +1183,53 @@ through the existing `updateSet` in `src/workouts/logging.ts`. Tests: `src/__tes
 ### Deleting a whole workout was left out of this ticket
 
 - This ticket did not include a workout delete. The user later approved it, and it is built in the "Ticket: delete a whole workout" section below.
+
+## Ticket: custom foods
+
+Data and API only, no screen. The user adds a food that is not in the bundled databases, with its values per 100 g.
+
+### Schema: migration 0006
+
+- `custom_foods` (STRICT): `id` TEXT primary key; `name` TEXT NOT NULL with `length(name) BETWEEN 1 AND 80`; `barcode` TEXT with NULL or exactly 14 ASCII digits; `kcal`, `protein_g`, `carbs_g`, `fat_g`, `fibre_g` REAL; `archived` INTEGER NOT NULL DEFAULT 0 with `IN (0, 1)`; `created_at` and `updated_at` TEXT NOT NULL.
+- Unique index `custom_foods_barcode` on `barcode` WHERE `barcode IS NOT NULL`. Foods without a barcode do not clash; two foods cannot share a code, archived ones included.
+- Migration 0001 to 0005 are unchanged. The migration is in one transaction with `PRAGMA user_version = 6` (`migrate.ts`). `workouts-migration.test.ts` no longer asserts that version 5 is the latest.
+
+### NULL means "not given", never zero
+
+- Each nutrient column is nullable. NULL is a label that does not state the value, so the coverage rule can say "not known" instead of counting it as zero. An explicit 0 is stored as 0 and is different.
+- On create, an omitted nutrient is NULL. On update, an omitted field is left unchanged and `null` clears it back to "not given".
+
+### Value rules (per 100 g)
+
+- Name: trimmed, 1 to 80 code points (emoji count once), no NUL character anywhere in the input, not empty.
+- Each of protein, carbs, fat and fibre: a finite number from 0 to 1000 (grams), at most 2 decimals. NaN, infinity and strings are refused.
+- kcal: a whole number from 0 to 900. A fraction is refused.
+- Macro sum: protein + carbs + fat + fibre must not exceed 100 g per 100 g. The sum is done in hundredths of a gram, so float error cannot flip it, and it uses the stored values for the fields an update does not give. kcal is not part of the sum.
+- A refused value throws `CustomFoodInputError` with a message that names the field. Nothing is written when any rule fails.
+
+### Barcode rules
+
+- Any form that `classifyBarcode` accepts (8, 12, 13 or 14 digits, outer whitespace stripped) is stored as GTIN-14. Wrong length, letters or a bad check digit are refused as invalid.
+- A restricted code (GS1 prefixes 02, 04, 20 to 29, or an EAN-8 starting 0 or 2) is refused with a message that says it is an in-store, weighed or priced item. It is never saved as a product barcode.
+- `classifyBarcode` is used instead of `normaliseGtin14` because `normaliseGtin14` returns null for both invalid and restricted codes, and the two need different messages.
+- A barcode used by another custom food, archived or not, is refused. The check is done in code first, and the unique index catches a race.
+- The empty string is refused as invalid. To clear a barcode, pass `null`.
+
+### Ids and the random source
+
+- Id: `cf-` plus 32 lower-case hex characters from 16 random bytes. The bytes come from the caller (`createCustomFood` takes `randomBytes`), so `src/food/custom-foods.ts` does not import `@/platform` and stays device-free. The app passes `deviceCrypto.randomBytes`, the same CSPRNG the custom exercises use. A test loads the module with `@/platform` mocked to throw.
+
+### Archive instead of delete
+
+- Foods are archived with `archiveCustomFood` and shown again with `unarchiveCustomFood`. `listCustomFoods` leaves archived foods out unless `includeArchived` is true. `getCustomFood` returns an archived food too.
+- There is no delete function. `foods-custom.test.ts` checks the exports of the module and fails if one with a destructive name appears.
+
+### Kept apart from NEVO and Open Food Facts
+
+- Custom foods live only in `custom_foods`. This ticket never reads the bundled NEVO or Open Food Facts data, never copies rows into it and never merges the two. A custom barcode that also exists in Open Food Facts is not detected here; a later ticket decides how search and scanning combine them.
+
+### Tests
+
+- `foods-custom.test.ts`: create and read back, name bounds, nutrient and kcal bounds, macro sum, NULL versus zero, barcode normalisation, restricted and invalid codes, duplicate barcode (also against archived foods), update (only the given fields, a bad value writes nothing), archive and unarchive, no delete export.
+- `foods-migration.test.ts`: fresh install (columns, STRICT, index, CHECKs), upgrade from version 5 with exercises and workouts unchanged, rollback on a failing statement.
+- `foods-device-free.test.ts`: the module loads with `@/platform` mocked to throw.
