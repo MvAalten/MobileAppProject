@@ -18,16 +18,15 @@
 import { deviceCrypto } from '@/platform';
 import type { Database } from '@/db';
 import { ExerciseNotFoundError, type RandomBytes } from '@/exercises/write';
+import { toKilograms, WEIGHT_UNITS, type WeightUnit } from './units';
 
 type Sql = Pick<Database['connection'], 'execute' | 'transaction'>;
 type Reader = Pick<Sql, 'execute'>;
 
 export const SET_TYPES = ['normal', 'warmup', 'dropset', 'failure', 'bodyweight', 'timed', 'amrap'] as const;
 export type SetType = (typeof SET_TYPES)[number];
-export const WEIGHT_UNITS = ['kg', 'lbs'] as const;
-export type WeightUnit = (typeof WEIGHT_UNITS)[number];
+export { LB_IN_KG, toKilograms, WEIGHT_UNITS, type WeightUnit } from './units';
 
-export const LB_IN_KG = 0.45359237;
 export const WEIGHT_MAX = 1000;
 export const REPS_MAX = 1000;
 export const DURATION_MAX_SECONDS = 86400;
@@ -193,16 +192,6 @@ function checkWeight(value: unknown): number {
     throw new WorkoutInputError(`Weight must be a number from 0 to ${WEIGHT_MAX} with at most 2 decimals.`);
   }
   return Math.round(value * 100) / 100;
-}
-
-/**
- * Weight in kg for storage. kg is kept as entered. lbs are converted and rounded to 0.01 kg, but a
- * positive weight never rounds down to 0 (it becomes 0.01).
- */
-export function toKilograms(entered: number, unit: WeightUnit): number {
-  if (unit === 'kg') return entered;
-  const kg = Math.round(entered * LB_IN_KG * 100) / 100;
-  return entered > 0 && kg < 0.01 ? 0.01 : kg;
 }
 
 /**

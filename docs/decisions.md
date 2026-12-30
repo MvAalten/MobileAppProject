@@ -1097,3 +1097,33 @@ The defaults are a table (`REST_DEFAULT_SECONDS`). The caller may override them 
 - `remainingSeconds`: whole seconds left, rounded up, never below 0.
 - `isFinished`: true when remaining is 0, including exactly at `endsAt`.
 - `skipRest`: returns a state with `skipped: true`, so remaining is 0 at every `nowMs`, even before `startedAt`. `endsAt` is not changed.
+
+## Ticket: kg/lbs units
+
+### Stored truth is kg
+
+- Every weight is stored in kg in `weight_kg`. Nothing in the database changes for this ticket: no migration, no new column.
+- The unit the user typed is kept per set in `entered_unit`, with the value in `entered_weight`. A set logged in lbs keeps `lbs` as its entered unit, even though its stored value is kg.
+- A value entered in lbs is stored in kg. The conversion is `toKilograms` (`src/workouts/units.ts`, re-exported by `logging.ts`), with 1 lb = 0.45359237 kg, rounded to 0.01 kg. `storedKgFromEntered` calls that same function, so the entry path and the logging path can never disagree.
+
+### Display preference
+
+- `weightUnit` is `'kg'` or `'lbs'`, default `'kg'`. It only changes how a stored kg value is shown.
+- `displayWeight(kg, unit)`: kg is shown as stored, rounded to 2 decimals. lbs is `kgToLbs(kg)`, rounded to 2 decimals. There is no plate rounding.
+- The display rounding is for display only. It is never written back to storage.
+- Switching the preference never changes stored data. A set reads back with the same `weight_kg`, `entered_weight` and `entered_unit` after any number of switches.
+
+### Conversion constant
+
+- Storage: 1 lb = 0.45359237 kg (`LB_IN_KG`, exact by definition).
+- Display: 1 kg = 2.20462262 lb (`LB_PER_KG`), which is 1 / 0.45359237 truncated to 8 decimals.
+
+### Device-local preference
+
+- The preference is stored in `app_meta` under the key `weight_unit` (`src/workouts/units-preference.ts`). It is device-local and is not synced. (An encrypted backup of the whole database may include it, like any other `app_meta` row.)
+- A missing row, or any stored value other than `kg` or `lbs`, reads as `kg`. Nothing is rewritten on read.
+- Setting any other value throws `WorkoutInputError` and writes nothing.
+
+### Tests
+
+- `src/__tests__/workouts-units.test.ts`: default, round trip, invalid stored value, refused write, conversions, display for both units, and a set that stays the same across preference switches.
