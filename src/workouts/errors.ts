@@ -9,3 +9,10 @@ export class WorkoutInputError extends Error {
     this.name = 'WorkoutInputError';
   }
 }
+
+export class WorkoutNotFoundError extends Error {
+  constructor(id: string) {
+    super(`No workout with id ${id}.`);
+    this.name = 'WorkoutNotFoundError';
+  }
+}

@@ -18,7 +18,8 @@
 import { deviceCrypto } from '@/platform';
 import type { Database } from '@/db';
 import { ExerciseNotFoundError, type RandomBytes } from '@/exercises/write';
-import { WorkoutInputError } from './errors';
+import { WorkoutInputError, WorkoutNotFoundError } from './errors';
+import { validateNote } from './notes';
 import { toKilograms, WEIGHT_UNITS, type WeightUnit } from './units';
 
 type Sql = Pick<Database['connection'], 'execute' | 'transaction'>;
@@ -27,12 +28,12 @@ type Reader = Pick<Sql, 'execute'>;
 export const SET_TYPES = ['normal', 'warmup', 'dropset', 'failure', 'bodyweight', 'timed', 'amrap'] as const;
 export type SetType = (typeof SET_TYPES)[number];
 export { LB_IN_KG, toKilograms, WEIGHT_UNITS, type WeightUnit } from './units';
-export { WorkoutInputError } from './errors';
+export { WorkoutInputError, WorkoutNotFoundError } from './errors';
+export { NOTE_MAX_LENGTH, validateNote } from './notes';
 
 export const WEIGHT_MAX = 1000;
 export const REPS_MAX = 1000;
 export const DURATION_MAX_SECONDS = 86400;
-export const NOTE_MAX_LENGTH = 500;
 
 export const WORKOUT_ID_PREFIX = 'wrk-';
 export const WORKOUT_EXERCISE_ID_PREFIX = 'wrx-';
@@ -40,12 +41,6 @@ export const SET_ID_PREFIX = 'wrs-';
 
 /** Thrown for input that breaks the rules; the message names the field, never the value. */
 
-export class WorkoutNotFoundError extends Error {
-  constructor(id: string) {
-    super(`No workout with id ${id}.`);
-    this.name = 'WorkoutNotFoundError';
-  }
-}
 
 export class WorkoutExerciseNotFoundError extends Error {
   constructor(id: string) {
@@ -230,20 +225,6 @@ export function validateSet(input: unknown): SetValues {
     enteredUnit: unit,
     durationSeconds,
   };
-}
-
-/** Trims a note and checks it: at most 500 characters (code points). Empty means no note. */
-export function validateNote(note: unknown): string | null {
-  if (note === undefined || note === null) return null;
-  if (typeof note !== 'string') throw new WorkoutInputError('Note must be text.');
-  const trimmed = note.trim();
-  if (trimmed === '') return null;
-  // SQLite's length() stops at a NUL, so a note with one would fail the table's CHECK with a raw error.
-  if (trimmed.includes('\u0000')) throw new WorkoutInputError('Note must not contain control characters.');
-  if ([...trimmed].length > NOTE_MAX_LENGTH) {
-    throw new WorkoutInputError(`Note must be at most ${NOTE_MAX_LENGTH} characters.`);
-  }
-  return trimmed;
 }
 
 function hex(bytes: Uint8Array): string {

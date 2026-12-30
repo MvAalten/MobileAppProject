@@ -1127,3 +1127,48 @@ The defaults are a table (`REST_DEFAULT_SECONDS`). The caller may override them 
 ### Tests
 
 - `src/__tests__/workouts-units.test.ts`: default, round trip, invalid stored value, refused write, conversions, display for both units, and a set that stays the same across preference switches.
+
+## Ticket: history and editing
+
+Data and API only; no UI and no schema change. Code: `src/workouts/workout-list.ts` (`listWorkoutHistory`),
+`src/workouts/workout-edit.ts` (`editWorkout`), `src/workouts/instants.ts` (`toIsoInstant`), and set edits
+through the existing `updateSet` in `src/workouts/logging.ts`. Tests: `src/__tests__/workouts-history-list.test.ts`,
+`src/__tests__/workouts-edit.test.ts`.
+
+### Ordering
+
+- The list is newest first by `started_at` as an instant, then `created_at`, then `id`, all descending. Two
+  workouts with the same start instant but different offset text (`+01:00` and `Z`) tie, and `created_at`
+  decides. `listWorkouts` in `logging.ts` is unchanged and still orders by the text of `started_at`.
+
+### Instants for `from` and `to`
+
+- Both are ISO timestamps with a date, a time and a `Z` or `±hh:mm` offset. They are checked by the same
+  pattern and calendar check as `parseSince` in `records.ts` (2026-02-31 is refused), then normalised with
+  `toISOString`. A refused value throws `WorkoutInputError`.
+- Both bounds are inclusive: a workout is listed when `from <= startedAt <= to`.
+- The comparison uses `julianday()` on both sides, so stored text in `+01:00` form is compared by its instant too.
+
+### Paging
+
+- `limit` is a whole number from 1 to 100 (default 20). `offset` is a whole number, 0 or more. Anything else is refused.
+- The query reads one row more than the limit. `nextOffset` is `offset + limit` when that extra row exists, and null
+  otherwise, so the last page returns null.
+- Each item has the counts (`exerciseCount`, `setCount`) and the exercise names in entry order, read from
+  `exercises` at call time (a renamed exercise shows its new name). Archived exercises carry `archived: true`.
+
+### Editing a workout
+
+- `editWorkout` changes only the fields that are given. `note` is checked by `validateNote` (trimmed, at most 500
+  code points, empty or null stores NULL). `startedAt` and `finishedAt` are checked and normalised like `from` and `to`.
+- `finishedAt: null` reopens a workout. Setting `finishedAt` on an open workout finishes it.
+- The finish time may not be before the start time. The rule is checked on the pair as it will be after the
+  edit, so moving the start past an existing finish time is refused as well. A finish equal to the start is allowed.
+- Each call runs in one transaction. A refused edit writes nothing. An unknown id throws `WorkoutNotFoundError`.
+- Nothing is deleted. Sets are changed with `updateSet`, which keeps `position`, `completed_at`, `created_at`
+  and the entry, so a set keeps its place and its superset group. It was checked against that behaviour and not changed.
+
+### Deleting a whole workout is not part of this ticket
+
+- There is no workout delete in this ticket. It would be the second hard delete of a logged item (after
+  `deleteSet`), so it needs an explicit decision by the user before it is built.
