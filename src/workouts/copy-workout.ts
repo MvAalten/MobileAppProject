@@ -26,6 +26,7 @@ import {
   newSetId,
   newWorkoutExerciseId,
   newWorkoutId,
+  numberOrNull,
   validateSet,
   WorkoutNotFoundError,
   type LogOptions,
@@ -44,10 +45,6 @@ export type CopyWorkoutResult = {
   setCount: number;
 };
 
-function numberOrNull(value: unknown): number | null {
-  return value === null || value === undefined ? null : Number(value);
-}
-
 /**
  * Copies the source workout into a new open workout started at `options.now` (default: now). Returns
  * the new id and the number of entries and sets copied. See the file comment for the rules.
@@ -59,7 +56,8 @@ export async function copyWorkout(
 ): Promise<CopyWorkoutResult> {
   const now = options.now ?? new Date().toISOString();
   const workoutId = await newWorkoutId(options.randomBytes);
-  const counts = { exerciseCount: 0, setCount: 0 };
+  let exerciseCount = 0;
+  let setCount = 0;
 
   await sql.transaction(async (tx) => {
     const source = await tx.execute('SELECT id FROM workouts WHERE id = ?', [sourceWorkoutId]);
@@ -116,12 +114,12 @@ export async function copyWorkout(
           durationSeconds: numberOrNull(set.duration_seconds),
         });
         await appendValidatedSet(tx, entryId, values, await newSetId(options.randomBytes), now);
-        counts.setCount += 1;
+        setCount += 1;
       }
     }
 
-    counts.exerciseCount = entries.rows.length;
+    exerciseCount = entries.rows.length;
   });
 
-  return { workoutId, exerciseCount: counts.exerciseCount, setCount: counts.setCount };
+  return { workoutId, exerciseCount, setCount };
 }
