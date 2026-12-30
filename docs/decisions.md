@@ -975,3 +975,45 @@ A superset groups two or more consecutive exercise entries of one workout that a
 
 - `src/__tests__/workouts-supersets.test.ts`: groups of two and three (with the given order); refused with one entry, seven entries, a duplicate, another workout's entry, an entry already in a group, non-consecutive entries and unknown ids; clear keeps sets and positions and leaves other groups alone; the next id after a second group and after a clear; ids are per workout; `getWorkout` shows the group.
 - `src/__tests__/workouts-migration.test.ts`: migration 0005 on a fresh database (column, NULL default, CHECK), an upgrade from version 4 that leaves entries and sets unchanged, and a failed migration that rolls back.
+
+## Ticket: PRs and progress
+
+Data and pure logic only (`src/workouts/records.ts`); no UI and no schema change. Nothing is stored:
+each call reads the sets again. Tests: `src/__tests__/workouts-records.test.ts`.
+
+### Working sets
+
+- Only `normal`, `failure` and `amrap` count (`WORKING_SET_TYPES`). Warm-ups and dropsets never count, for
+  records or for series points. Bodyweight and timed sets are not working sets, so they never give a weight
+  record. A bodyweight set's reps are not a most-reps record either.
+- A workout counts for a series only if it has a working set for the exercise.
+
+### Formula and rounding
+
+- Estimated 1RM (Epley): `weight_kg * (1 + reps / 30)`, for 1 to 12 reps only. Sets with more reps are skipped
+  for the 1RM only; they still count for heaviest and most reps. Example: 100 kg x 5 gives 116.67.
+- Estimated 1RM and volume (`sum of weight_kg * reps`) are rounded with `Math.round(x * 100) / 100`. Weights
+  (heaviest, top weight) are returned as stored, kg, never converted and never rounded.
+- A set with no weight adds 0 to volume. The schema refuses a working set without a weight, so this only
+  guards the formula.
+
+### Tie rule
+
+- A tie keeps the set logged first: earlier `created_at`, then smaller `id`. The 1RM is compared after rounding,
+  because the rounded value is the one returned.
+
+### Records and series
+
+- `getPersonalRecords(sql, exerciseId)` returns `{ heaviest, mostReps, bestEstimated1Rm }`, each `null` or
+  `{ value, setId, workoutId, startedAt, reps, weightKg }`. `startedAt` is the workout's `started_at`.
+- `getProgressSeries(sql, exerciseId, { metric, since })` returns `{ workoutId, date, value }` per workout,
+  oldest `started_at` first. Metrics: `best1Rm` (best estimate in that workout), `topWeight` (heaviest
+  working-set weight), `volume`. A workout where the metric cannot be computed has no point.
+- Archived exercises have records and series like any other.
+
+### The `since` option
+
+- Only the series takes `since`. It is an ISO 8601 timestamp (with a time and an offset or `Z`). Anything else
+  throws `WorkoutInputError`, the same as `before` in `history.ts`, which also refuses a value that is not a date.
+- Workouts are kept when `started_at` is at or after `since`, compared as instants (milliseconds), not strings,
+  so `…10:00:00Z` and `…10:00:00.000Z` are the same cut-off.
