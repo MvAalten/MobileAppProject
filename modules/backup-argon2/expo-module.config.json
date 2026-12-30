@@ -1,0 +1,6 @@
+{
+  "platforms": ["android"],
+  "android": {
+    "modules": ["expo.modules.backupargon2.BackupArgon2Module"]
+  }
+}

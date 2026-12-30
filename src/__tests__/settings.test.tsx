@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react-native";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react-native";
 
 import SettingsScreen from "@/app/settings";
 import { forgetDatabaseForTests } from "@/db/connection";
@@ -40,6 +40,18 @@ jest.mock("@/db/native", () => ({
   },
 }));
 const mockFiles = new Set<string>();
+
+// The backup export's device module (expo-crypto, Argon2id, folder picker) never runs here.
+jest.mock("@/backup/native", () => ({
+  isBackupAvailable: true,
+  deviceCrypto: {},
+  appVersion: () => "test",
+  tempDirectoryPath: jest.fn(),
+  listTempFiles: jest.fn(() => []),
+  readTempFile: jest.fn(),
+  deleteTempFile: jest.fn(),
+  pickFolder: jest.fn(),
+}));
 
 const mockOpen = openNativeConnection as jest.Mock;
 const mockExists = databaseFileExists as jest.Mock;
@@ -235,5 +247,16 @@ describe("Settings screen (native)", () => {
     expect(
       await screen.findByText("Storage: error - Could not open fitness.db."),
     ).toBeOnTheScreen();
+  });
+
+  it("shows the Export backup button, and opening the form touches no device module", async () => {
+    mockOpen.mockReturnValue(connection(false));
+    await render(<SettingsScreen />);
+    await screen.findByText(/^Storage: encrypted/);
+    await fireEvent.press(screen.getByText("Export backup"));
+    expect(screen.getByTestId("export-form")).toBeOnTheScreen();
+    const backupNative = jest.requireMock("@/backup/native");
+    expect(backupNative.pickFolder).not.toHaveBeenCalled();
+    expect(backupNative.listTempFiles).not.toHaveBeenCalled();
   });
 });

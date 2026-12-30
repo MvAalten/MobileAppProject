@@ -34,6 +34,7 @@
 #   make test-op-sqlite  node --test for the op-sqlite guard
 #   make test-release-smoke  node --test for the release smoke script (no emulator needed)
 #   make test-platform-guard  node --test for the ESLint rule that keeps device modules in src/platform/
+#   make test-inspect-backup  node --test for scripts/inspect-backup.js (decrypts a backup made on the emulator)
 #   make test-js    Jest for the app (src/)
 #   make deps       license + banned-package check of production dependencies
 #   make release-manifest  release builds must not get network permissions (config plugin guard)
@@ -66,14 +67,14 @@ NODE_STAMP := node_modules/.package-lock.json
 .DEFAULT_GOAL := start
 .NOTPARALLEL:
 .PHONY: help start usb wifi tunnel web android emulator avd release-smoke install setup venv \
-        check lint lint-js lint-py format typecheck test test-py test-deps test-release-manifest test-op-sqlite test-release-smoke test-platform-guard test-js deps release-manifest op-sqlite doctor
+        check lint lint-js lint-py format typecheck test test-py test-deps test-release-manifest test-op-sqlite test-release-smoke test-platform-guard test-inspect-backup test-js deps release-manifest op-sqlite doctor
 
 help:
 	@echo Run:     make [start] / usb / wifi / tunnel / web
 	@echo Android: make android / emulator / avd / release-smoke
 	@echo "release-smoke WARNING: uninstalling <pkg> on <serial>: ALL app data (database, key) will be deleted"
 	@echo Setup:   make setup
-	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / test-py / test-deps / test-release-manifest / test-op-sqlite / test-release-smoke / test-platform-guard / test-js / deps / release-manifest / op-sqlite / doctor
+	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / test-py / test-deps / test-release-manifest / test-op-sqlite / test-release-smoke / test-platform-guard / test-inspect-backup / test-js / deps / release-manifest / op-sqlite / doctor
 
 # ---- run --------------------------------------------------------------
 
@@ -141,7 +142,7 @@ format: $(RUFF)
 typecheck: $(NODE_STAMP)
 	npx tsc --noEmit
 
-test: test-py test-deps test-release-manifest test-op-sqlite test-release-smoke test-platform-guard test-js
+test: test-py test-deps test-release-manifest test-op-sqlite test-release-smoke test-platform-guard test-inspect-backup test-js
 
 test-py: $(RUFF)
 	$(VENV_PY) -m pytest
@@ -157,6 +158,9 @@ test-op-sqlite:
 
 test-release-smoke:
 	node --test scripts/release-smoke.test.js
+
+test-inspect-backup:
+	node --test scripts/inspect-backup.test.js
 
 test-platform-guard: $(NODE_STAMP)
 	node --test scripts/platform-import-guard.test.js

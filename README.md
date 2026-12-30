@@ -20,7 +20,7 @@ Needs Node, Python 3.12+ and GNU make. On Windows, install make with
 | `make lint` | ESLint for the app, ruff for `tools/` |
 | `make format` | ruff autofix + format for Python |
 | `make typecheck` | `tsc --noEmit` |
-| `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-release-manifest` (`node --test` for the no-network plugin and its guard), `test-op-sqlite`, `test-release-smoke` (`node --test` for the op-sqlite guard and the smoke script), `test-platform-guard` (`node --test` for the ESLint rule around `src/platform/`), `test-js` (Jest for the app in `src/`) |
+| `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-release-manifest` (`node --test` for the no-network plugin and its guard), `test-op-sqlite`, `test-release-smoke` (`node --test` for the op-sqlite guard and the smoke script), `test-platform-guard` (`node --test` for the ESLint rule around `src/platform/`), `test-inspect-backup` (`node --test` for `scripts/inspect-backup.js`), `test-js` (Jest for the app in `src/`) |
 | `make test-py` / `make test-deps` / `make test-release-manifest` / `make test-op-sqlite` / `make test-release-smoke` / `make test-platform-guard` / `make test-js` | Run one of the seven suites |
 | `make deps` | Fail if a production dependency has a non-open-source license or is banned (Google/Firebase, telemetry, `expo-updates`); see `scripts/check-deps.js` |
 | `make release-manifest` | Fail if release builds could get network permissions; see [No network in release builds](#no-network-in-release-builds) |
