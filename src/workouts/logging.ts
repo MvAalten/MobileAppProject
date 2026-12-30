@@ -358,34 +358,54 @@ export async function logSet(
   options: LogOptions = {},
 ): Promise<string> {
   const values = validateSet(input);
-  const id = await newId(SET_ID_PREFIX, options.randomBytes);
+  const id = await newSetId(options.randomBytes);
   const now = options.now ?? new Date().toISOString();
   await sql.transaction(async (tx) => {
-    await requireWorkoutExercise(tx, workoutExerciseId);
-    const next = await tx.execute(
-      'SELECT COALESCE(MAX(position), -1) + 1 AS next FROM workout_sets WHERE workout_exercise_id = ?',
-      [workoutExerciseId],
-    );
-    await tx.execute(
-      `INSERT INTO workout_sets (id, workout_exercise_id, position, set_type, reps, weight_kg, entered_weight,
-                                 entered_unit, duration_seconds, completed_at, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      [
-        id,
-        workoutExerciseId,
-        Number(next.rows[0]?.next ?? 0),
-        values.setType,
-        values.reps,
-        values.weightKg,
-        values.enteredWeight,
-        values.enteredUnit,
-        values.durationSeconds,
-        now,
-        now,
-      ],
-    );
+    await appendValidatedSet(tx, workoutExerciseId, values, id, now);
   });
   return id;
+}
+
+/** A new set id (`wrs-` + 32 hex). Used by `logSet` and by the history copy. */
+export function newSetId(randomBytes?: RandomBytes): Promise<string> {
+  return newId(SET_ID_PREFIX, randomBytes);
+}
+
+/**
+ * Appends already-validated values as the last set of a workout exercise. It opens no transaction of
+ * its own, so the caller runs it inside one (`logSet` does, and so does the history copy, so several
+ * sets can be added all-or-nothing). Callers must validate with `validateSet` first.
+ */
+export async function appendValidatedSet(
+  tx: Reader,
+  workoutExerciseId: string,
+  values: SetValues,
+  id: string,
+  now: string,
+): Promise<void> {
+  await requireWorkoutExercise(tx, workoutExerciseId);
+  const next = await tx.execute(
+    'SELECT COALESCE(MAX(position), -1) + 1 AS next FROM workout_sets WHERE workout_exercise_id = ?',
+    [workoutExerciseId],
+  );
+  await tx.execute(
+    `INSERT INTO workout_sets (id, workout_exercise_id, position, set_type, reps, weight_kg, entered_weight,
+                               entered_unit, duration_seconds, completed_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      id,
+      workoutExerciseId,
+      Number(next.rows[0]?.next ?? 0),
+      values.setType,
+      values.reps,
+      values.weightKg,
+      values.enteredWeight,
+      values.enteredUnit,
+      values.durationSeconds,
+      now,
+      now,
+    ],
+  );
 }
 
 /**
