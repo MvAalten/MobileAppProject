@@ -1180,7 +1180,6 @@ through the existing `updateSet` in `src/workouts/logging.ts`. Tests: `src/__tes
 - Nothing is deleted. Sets are changed with `updateSet`, which keeps `position`, `completed_at`, `created_at`
   and the entry, so a set keeps its place and its superset group. It was checked against that behaviour and not changed.
 
-### Deleting a whole workout is not part of this ticket
+### Deleting a whole workout was left out of this ticket
 
-- There is no workout delete in this ticket. It would be the second hard delete of a logged item (after
-  `deleteSet`), so it needs an explicit decision by the user before it is built.
+- This ticket did not include a workout delete. The user later approved it, and it is built in the "Ticket: delete a whole workout" section below.

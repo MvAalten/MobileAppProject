@@ -43,7 +43,7 @@ export async function deleteWorkout(
   workoutId: string,
   options: DeleteWorkoutOptions,
 ): Promise<DeleteWorkoutResult> {
-  if (options?.confirm !== true) {
+  if (options.confirm !== true) {
     throw new WorkoutInputError('Deleting a workout must be confirmed (confirm: true).');
   }
 
