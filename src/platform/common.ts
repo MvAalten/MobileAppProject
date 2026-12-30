@@ -6,9 +6,9 @@
 /**
  * The capabilities behind the platform interface. Each name maps to one interface file:
  * `secretStore` to `secret-store.ts`, `files` to `files.ts`, `biometrics` to `biometrics.ts`,
- * `location` to `location.ts` and `camera` to `camera.ts`.
+ * `location` to `location.ts`, `camera` to `camera.ts` and `crypto` to `crypto.ts`.
  */
-export type CapabilityName = 'secretStore' | 'files' | 'biometrics' | 'location' | 'camera';
+export type CapabilityName = 'secretStore' | 'files' | 'biometrics' | 'location' | 'camera' | 'crypto';
 
 /**
  * What an implementation can do in this build:

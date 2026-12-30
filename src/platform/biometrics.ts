@@ -2,16 +2,14 @@
  * Biometrics for the app lock: fingerprint/face through the system prompt, with the device
  * PIN/pattern as an optional fallback. The app's own PIN is not part of this capability.
  *
- * Status: not implemented yet. `biometrics.device.ts` rejects with `NotImplementedError`; the app
- * lock ticket fills it in. Web (`biometrics.device.web.ts`) rejects.
+ * Library: `expo-local-authentication` (MIT; a decision of the app lock ticket, see
+ * docs/decisions.md). On Android it uses AndroidX `BiometricPrompt` (`androidx.biometric`,
+ * Apache-2.0): open source, no Google Play services, no network. Only Class 3 ("strong")
+ * biometrics count. `USE_BIOMETRIC` is allowed in app.json; `USE_FINGERPRINT` stays blocked,
+ * so below Android 9 (API 28) `getAvailability()` reports `no-hardware`.
  *
- * Planned library (a plan, not a decision; the app lock ticket decides):
- * `expo-local-authentication` (MIT). On Android it uses AndroidX `BiometricPrompt`
- * (`androidx.biometric`, Apache-2.0, part of AOSP Jetpack): open source, no Google Play
- * services, no network. `androidx.biometric` is already in the app through
- * expo-secure-store. The app lock ticket must take `USE_BIOMETRIC` out of
- * `android.blockedPermissions` in app.json (ticket 4 blocked it) and keep `USE_FINGERPRINT`
- * blocked if the minimum SDK allows. The database key stays independent of biometrics.
+ * Implementations: `biometrics.device.ts` (Android) and `biometrics.device.web.ts` (web:
+ * rejects with `PlatformUnavailableError`).
  */
 import type { Capability } from './common';
 
@@ -49,9 +47,8 @@ export type BiometricResult =
 export interface Biometrics extends Capability {
   getAvailability(): Promise<BiometricAvailability>;
   /**
-   * Show the system prompt. Once implemented, resolves (never rejects) for a cancel or a failed
-   * match; while `support` is not `available` it rejects (`NotImplementedError` or
-   * `PlatformUnavailableError`).
+   * Show the system prompt. Resolves (never rejects) for a cancel, a failed match or a native
+   * error; on web it rejects with `PlatformUnavailableError`.
    */
   authenticate(options: BiometricPromptOptions): Promise<BiometricResult>;
 }

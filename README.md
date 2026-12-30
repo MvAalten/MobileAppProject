@@ -102,7 +102,8 @@ replace that layer. Each capability has an interface file, an Android implementa
 | --- | --- | --- | --- |
 | Secret storage | `secret-store.ts` | `expo-secure-store` (Android Keystore); holds the database key | `expo-secure-store` (in use since ticket 4) |
 | Files: private storage, temp files | `files.ts` | `expo-file-system`: `Paths.document`, temp files in `Paths.cache/tmp/` | `expo-file-system` (in use) |
-| Biometrics / app lock | `biometrics.ts` | not implemented yet | Plan: `expo-local-authentication` (AndroidX BiometricPrompt) |
+| Biometrics / app lock | `biometrics.ts` | Class 3 biometric prompt; off below Android 9 | `expo-local-authentication` (AndroidX BiometricPrompt) |
+| Crypto: random bytes, PBKDF2 | `crypto.ts` (`deviceCrypto`) | `SecureRandom`; `PBKDF2WithHmacSHA256` (Android 8.0+) | `expo-crypto`; local module `modules/pbkdf2` |
 | GPS | `location.ts` | not implemented yet | Plan: local Expo module on `android.location.LocationManager` (not `expo-location`, which uses Play services) |
 | Camera / barcode | `camera.ts` | not implemented yet | Plan: local Expo module on CameraX + `zxing-cpp` (not ML Kit) |
 
@@ -112,11 +113,11 @@ replace that layer. Each capability has an interface file, an Android implementa
   rejected with `InvalidPathError`.
 - **Guard:** ESLint (`no-restricted-imports`, in `eslint.config.js`, run by `make lint`/`make check`)
   fails on any import of `expo-secure-store`, `expo-file-system`, `expo-crypto`, `expo-location`,
-  `expo-camera`, `expo-local-authentication` or `@op-engineering/op-sqlite` (or a subpath), and
+  `expo-camera`, `expo-local-authentication`, `@op-engineering/op-sqlite` or the local `modules/pbkdf2` (or a subpath), and
   `no-restricted-syntax` on a `require(...)` or `import(...)` of one, outside
   `src/platform/`, `src/db/native.ts` and `src/db/native.web.ts`. Tests get mocked modules with
   `jest.requireMock(...)`. `make test-platform-guard` tests the rule itself.
-- No new dependencies: the biometrics, GPS and camera tickets add their libraries. See
+- The GPS and camera tickets add their libraries. See
   `docs/decisions.md`, "Ticket: platform interface skeleton", for why each was picked.
 
 ## Encrypted database
@@ -144,9 +145,8 @@ the app needs a development build (`make android`), not Expo Go.
   (MIT). That encrypts the value with AES-256-GCM under a key that is generated inside, and never leaves,
   the Android Keystore, and keeps only the ciphertext in `shared_prefs/SecureStore.xml`. Later launches read
   it back. Debug and release builds work the same way; there is no dev key any more. No biometric or PIN
-  prompt is needed to read the key (app lock is a later ticket). The key is never logged or shown.
-  `expo-secure-store` pulls in `androidx.biometric`, whose `USE_BIOMETRIC`/`USE_FINGERPRINT` permissions are
-  removed again with `android.blockedPermissions` in `app.json`.
+  prompt is needed to read the key: the [app lock](#app-lock) is a screen in front of the app, not part
+  of the key. The key is never logged or shown.
 - **The key is excluded from Android backup.** The `expo-secure-store` config plugin (in `app.json`, with
   `configureAndroidBackup: true`) sets `android:fullBackupContent` and `android:dataExtractionRules` to
   rules that only include shared preferences and exclude `SecureStore`, for cloud backup and for
@@ -232,6 +232,53 @@ does not appear within about 2 s of the start, is not alive (or has a new pid) 6
 ANR not yet shown, still counts as a pass. It exits 1 if any launch failed and 2 if a prerequisite (APK,
 SDK, adb, emulator) is missing. Set `APK=...` to test another APK. It needs a running emulator, so it is not part of
 `make check` or CI.
+
+## App lock
+
+Off by default. Settings → "Turn on app lock" asks for a 4–8 digit PIN twice. Code: `src/lock/`
+(logic, no React), `src/components/app-lock-gate.tsx`, `lock-screen.tsx`, `pin-pad.tsx` and
+`app-lock-settings.tsx`.
+
+- **When it locks:** on every cold start, and when the app comes back after at least 30 s in the
+  background (`LOCK_TIMEOUT_MS` in `src/lock/lock-state.ts`). On a cold start nothing of the app is
+  mounted until the PIN is right; after that the screens stay mounted under the opaque lock screen,
+  hidden from TalkBack and touches.
+- **The PIN is stored as a PBKDF2-HMAC-SHA256 hash**: 600,000 iterations, 16-byte random salt, 32-byte
+  result, compared in constant time. The record (`pbkdf2-sha256$<iterations>$<salt>$<hash>`) lives in
+  the platform secret store under its own service `"app-lock"`, never in the database. About 0.8 s per
+  check on the emulator. PBKDF2 comes from Android itself (`javax.crypto` `PBKDF2WithHmacSHA256`,
+  Android 8.0+), through the small local Expo module in [`modules/pbkdf2/`](modules/pbkdf2); a
+  known-answer test runs before the first real hash. On Android 7 the app lock is not offered.
+- **Wrong PINs:** three are free, then 30 s, 1 min, 5 min, 15 min, 30 min, and 1 h for every later one.
+  The count and the time are in the secure store too, so a restart does not reset them; the attempt is
+  counted before the PIN is checked.
+- **No reset.** A forgotten PIN cannot be reset; the lock screen points to "Delete all" (a later
+  ticket), and until then to clearing the app's storage, which erases all data.
+- **Fingerprint** (optional, only once a PIN exists): Settings → "Unlock with fingerprint", confirmed with
+  one fingerprint prompt. Uses [`expo-local-authentication`](https://docs.expo.dev/versions/v58.0.0/sdk/local-authentication/)
+  (MIT, AndroidX `BiometricPrompt`, no Google Play services). Only Class 3 ("strong") biometrics,
+  no device-PIN fallback: the app PIN is always the fallback. Needs Android 9+.
+- **Permissions:** `USE_BIOMETRIC` is allowed (it was blocked in ticket 4); `USE_FINGERPRINT` stays
+  blocked in `app.json`, see `docs/decisions.md`.
+- **What it does not protect:** the database key does not depend on the PIN. The lock keeps people who
+  pick up the unlocked phone out of the app; it does not add encryption. Blocking app-switcher
+  thumbnails is a separate ticket.
+- `src/lock/` imports no device module: `src/lock/index.ts` builds the backend from `@/platform`
+  (`createSecretStore`, `biometrics`, and `deviceCrypto` for random bytes and PBKDF2). On web the
+  lock is not available.
+
+### Trying it on the emulator
+
+Fingerprint unlock needs a device screen lock and an enrolled fingerprint:
+
+```bash
+adb shell locksettings set-pin 1111
+adb shell am start -a android.settings.FINGERPRINT_ENROLL   # confirm 1111, "I agree"
+adb -e emu finger touch 1                                   # repeat until "Fingerprint added"
+```
+
+In the app's fingerprint prompt, `adb -e emu finger touch 1` is the finger. To start over after a
+forgotten PIN on the emulator: `adb shell pm clear com.mvaalten.healthapp` (deletes all app data).
 
 ## Expo template notes
 
