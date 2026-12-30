@@ -165,9 +165,9 @@ function checkGrams(value: unknown): number {
   if (value < GRAMS_MIN || value > GRAMS_MAX) {
     throw new DiaryInputError(`Grams must be from ${GRAMS_MIN} to ${GRAMS_MAX}.`);
   }
-  // At most one decimal: value * 10 must be a whole number, allowing for float error.
+  // At most one decimal: value * 10 must be a whole number, allowing only for float error.
   const tenths = value * 10;
-  if (Math.abs(tenths - Math.round(tenths)) > 1e-6) {
+  if (Math.abs(tenths - Math.round(tenths)) > 1e-9) {
     throw new DiaryInputError('Grams may have at most 1 decimal.');
   }
   return value;
@@ -480,9 +480,21 @@ export async function dayStatus(sql: Reader, day: string): Promise<DayStatus> {
   const view = await listDay(sql, day);
   const goalKcal = await getKcalGoal(sql);
   const totalKcal = view.totals.kcal.total;
+  // The difference is taken from the exact sum, not the rounded total, so rounding happens only at output.
+  let exactKcal: number | null = null;
+  if (totalKcal !== null) {
+    const result = await sql.execute(
+      `SELECT COALESCE(SUM(f.kcal * e.grams / 100.0), 0) AS kcal
+         FROM food_diary_entries e
+         LEFT JOIN custom_foods f ON f.id = e.food_id AND e.food_source = 'custom'
+        WHERE e.day = ?`,
+      [day],
+    );
+    exactKcal = Number(result.rows[0]?.kcal ?? 0);
+  }
   return {
     totalKcal,
     goalKcal,
-    differenceKcal: totalKcal === null || goalKcal === null ? null : round1(goalKcal - totalKcal),
+    differenceKcal: exactKcal === null || goalKcal === null ? null : round1(goalKcal - exactKcal),
   };
 }

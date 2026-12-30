@@ -1247,7 +1247,7 @@ Data and API only, no screen. The user logs a food on a day in grams. Code: `src
 
 ### Calendar day
 
-- `day` is the local calendar day as YYYY-MM-DD. A value must be a real calendar date: 2026-02-31 is refused with "Day must be a real calendar date". The check is the same one `records.ts` uses (a `Date` round trip), written again here because `records.ts` imports the workout logging module and with it the device platform.
+- `day` is the local calendar day as YYYY-MM-DD. A value must be a real calendar date: 2026-02-31 is refused with "Day must be a real calendar date". The check is a `Date` round trip like the one in `records.ts`, written with `setUTCFullYear` so years 0 to 99 are not read as 1900 to 1999, written again here because `records.ts` imports the workout logging module and with it the device platform.
 - Creation time is a UTC timestamp, as for the other logs. The time-zone rule for late-night entries is not part of this ticket.
 
 ### Foods and sources
@@ -1274,7 +1274,7 @@ Data and API only, no screen. The user logs a food on a day in grams. Code: `src
 ### Copy a day
 
 - `copyDay` copies every entry of the source day into the target day as new entries, in the source's creation order, with the same food, grams and portion label. Each copy gets a new id and the time of the copy as `created_at`.
-- It is one transaction. Every food of the source day is checked before the first insert. An archived (or missing) food refuses the whole copy with a message that names the food, and nothing is written.
+- It is one transaction. Every food of the source day is checked before the first insert. An archived food refuses the whole copy with a message that names it; a missing food is refused with its id. Nothing is written.
 - The source day is not changed. The source day equal to the target day is refused. Entries already on the target day are kept, and the copies are added after them.
 
 ### Deleting an entry
