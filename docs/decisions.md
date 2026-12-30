@@ -1128,6 +1128,18 @@ The defaults are a table (`REST_DEFAULT_SECONDS`). The caller may override them 
 
 - `src/__tests__/workouts-units.test.ts`: default, round trip, invalid stored value, refused write, conversions, display for both units, and a set that stays the same across preference switches.
 
+## Ticket: delete a whole workout
+
+- **The user approved it.** Deleting a whole logged workout is the only new hard delete of logged data. It is the user's own data, chosen by the user, so it is allowed.
+- **It needs `confirm: true`.** `deleteWorkout(sql, workoutId, { confirm })` in `src/workouts/workout-delete.ts` refuses any other value (missing, `false`, `'yes'`, `1`) with `WorkoutInputError` and changes nothing. There is no UI in this ticket.
+- **It deletes only the workout, its entries and its sets.** In one transaction, in this order: the sets (`workout_sets` of the workout's entries), then the entries (`workout_exercises`), then the workout row. The order is explicit because the app connection does not enable SQLite foreign keys, so the schema cascades do not run.
+- **Exercises are never deleted.** Exercises the workout referenced stay as they are, archived or not. Other workouts, templates and their superset groups are untouched. A superset group belongs to its workout's entries, so it goes with them.
+- **Unknown id:** `WorkoutNotFoundError` (in `src/workouts/errors.ts`, re-exported from `logging.ts`), nothing changes.
+- **Result:** `{ workoutId, exerciseEntriesDeleted, setsDeleted }`, with the counts read inside the transaction.
+- **Second hard delete of logged data.** `deleteSet` (in `logging.ts`) is the first. The export test in `src/__tests__/workouts-logging.test.ts` still pins `deleteSet` as the only delete exported from `logging.ts`. `deleteWorkout` is not exported from `logging.ts`; import it from `./workout-delete`.
+- **Device-free.** The module imports only a type from `@/db` and `./errors`. `src/__tests__/workouts-delete-device-free.test.ts` loads it with `@/platform` mocked to throw.
+- **Tests:** `src/__tests__/workouts-delete.test.ts` (confirmation refusals, counts, exercises and archived exercises unchanged, other workouts and superset groups, unknown id, rollback on a mid-way failure, records no longer include the deleted workout).
+
 ## Ticket: history and editing
 
 Data and API only; no UI and no schema change. Code: `src/workouts/workout-list.ts` (`listWorkoutHistory`),
@@ -1168,7 +1180,6 @@ through the existing `updateSet` in `src/workouts/logging.ts`. Tests: `src/__tes
 - Nothing is deleted. Sets are changed with `updateSet`, which keeps `position`, `completed_at`, `created_at`
   and the entry, so a set keeps its place and its superset group. It was checked against that behaviour and not changed.
 
-### Deleting a whole workout is not part of this ticket
+### Deleting a whole workout was left out of this ticket
 
-- There is no workout delete in this ticket. It would be the second hard delete of a logged item (after
-  `deleteSet`), so it needs an explicit decision by the user before it is built.
+- This ticket did not include a workout delete. The user later approved it, and it is built in the "Ticket: delete a whole workout" section below.
