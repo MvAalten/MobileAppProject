@@ -12,7 +12,7 @@
  * `archived: true`. An exercise must exist when it is added. The same exercise may appear more than
  * once in a workout.
  *
- * The only hard delete is `deleteSet`, which deletes one set. Workouts and exercises are never
+ * In this file, the only hard delete is `deleteSet`, which deletes one set. Workouts and exercises are never
  * deleted. The app connection does not enable SQLite foreign keys, so nothing here relies on cascades.
  */
 import { deviceCrypto } from '@/platform';
@@ -437,7 +437,7 @@ export async function updateSet(sql: Sql, setId: string, input: SetInput): Promi
 }
 
 /**
- * Deletes one set. This is the only hard delete in workout logging. It never deletes a workout or an
+ * Deletes one set. This is the only hard delete in this file (template deletion lives in templates.ts). It never deletes a workout or an
  * exercise entry, and it does not renumber the other sets (their positions keep their order).
  */
 export async function deleteSet(sql: Sql, setId: string): Promise<void> {

@@ -953,7 +953,7 @@ A superset groups two or more consecutive exercise entries of one workout that a
 
 ### Rules (`setSuperset`)
 
-- 2 to 6 entries, each named once, all from the same workout. Anything else is a `WorkoutInputError`.
+- 2 to 6 entries, each named once, all from the same workout. Anything else is refused: a `WorkoutInputError` for bad input, `WorkoutExerciseNotFoundError` or `WorkoutNotFoundError` for an unknown id.
 - No entry may already be in a group. Such an entry is refused, never moved.
 - The entries must occupy a run of consecutive positions with no other entry between them.
 - The group takes that run. It is laid out in the order the ids are given, starting at the lowest position of the run. Entries outside the run do not move.
@@ -962,7 +962,7 @@ A superset groups two or more consecutive exercise entries of one workout that a
 
 ### Clearing and listing
 
-- `clearSuperset(sql, workoutId, groupId)` sets the column to NULL on all entries of the group. Positions are kept. An unknown group id changes nothing.
+- `clearSuperset(sql, workoutId, groupId)` sets the column to NULL on all entries of the group. Positions are kept. An unknown group id changes nothing, and clearing twice is a no-op.
 - `listSupersetGroups(sql, workoutId)` returns `[{ group, workoutExerciseIds }]`, groups in the position order of their first entry, entries in position order.
 - `getWorkout` returns `supersetGroup` (number or null) on each exercise. No other field changed.
 
