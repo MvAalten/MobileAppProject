@@ -731,3 +731,43 @@ Format: [docs/backup-format.md](backup-format.md). Code: `src/backup/`, `src/com
 - iOS: the module has no iOS target yet (`expo-module.config.json` lists Android only); the same C files would compile there.
 - Import (separate ticket): `decryptBackup` and `parseBackup` already return the error codes the import flow needs.
 - Real-phone KDF timing, see above.
+
+## Ticket: GTIN-14 normalisation
+
+The app (`src/barcode/gtin.ts`) and the reference-data build (`tools/refdata/gtin.py`) must turn a barcode into the same GTIN-14, or a scanned code never matches `off_nl.db`.
+
+### Rules
+
+- **Lengths 8, 12, 13 and 14, ASCII digits only, left-padded with zeros to 14.** EAN-8, UPC-A, EAN-13 and GTIN-14 are the GS1 GTIN lengths. Every other length, letters, signs, inner spaces and non-ASCII digits (Arabic-Indic, fullwidth) are invalid.
+- **GS1 mod-10 check digit**, computed on the 14-digit form (leading zeros do not change it).
+- **All-zero codes are invalid** (new). Their check digit is 0, so the old helper accepted `00000000` as a product.
+- **Only ASCII whitespace around the code is stripped** (space, tab, CR, LF, VT, FF) (new). Python's `str.strip()` and JS `trim()` strip different Unicode sets (JS strips the BOM, Python does not), so both now strip the same explicit set. A no-break space or BOM makes the code invalid.
+- **The GTIN rules look at the GTIN-14 form**, so UPC-A `036000291452`, EAN-13 `0036000291452` and GTIN-14 `00036000291452` always give the same answer, as GS1 says they are the same GTIN. The one exception is RCN-8 (a GTIN-8 rule): it applies only when the scanned code had 8 digits. A 12-digit UPC-A with leading zeros, such as `000023456785`, is a product, not an RCN-8, so the classifier passes the digit count in.
+
+### Weighed and in-store codes: flagged, and never a product id
+
+- **Restricted circulation numbers (RCNs) are classified `restricted`:** GS1 prefixes 02, 04 and 20–29 of a GTIN-12/13 (UPC-A number system 2 and 4 are the same codes as EAN-13 02 and 04), and GTIN-8 starting 0 or 2 (RCN-8). They carry a weight, price or shop-internal number. `normalise_gtin14` / `normaliseGtin14` return `None`/`null` for them, so the build script will skip them and they are never saved as a product barcode.
+- **Flag, not only skip.** `classify_barcode` / `classifyBarcode` return `product`, `restricted` (with the GTIN-14, for display) or `invalid`. The build script only needs "skip", but the scanner must tell "weighed item, can't be looked up" apart from "unknown barcode", which opens the label scanner. Saving a user food must also refuse a restricted code.
+- **Fixes in `gtin.py`:** UPC-A number system 2 (`"2…"` 12 digits, padded `002…`) was accepted as a product, because the check read `gtin14[1:3]` as `02`. Prefixes 02 and 04 and RCN-8 were not handled at all. `is_weighed_code` was renamed `is_restricted_code`, because 04 and RCN-8 are in-store numbers, not always weighed.
+- **Wider than the concept's "20–29"** on purpose: 02, 04 and RCN-8 are just as shop-specific, so a match in the database would be wrong. A GTIN-14 with an indicator digit (1–9) is never an RCN, so `1 20…` stays a product (a case of products).
+- **Not handled:** GTIN-14 indicator 9 (variable-measure trade item; consumers don't scan cases), ISBN/ISSN (977–979, valid GTINs, kept), coupons (05, 99, 981–984; kept as products, harmless because no food matches them). Country-specific layouts of 20–29 (price vs weight) are not decoded.
+
+### UPC-E: expanded to UPC-A, only when the scanner says UPC-E
+
+- **8 digits alone cannot tell UPC-E from EAN-8.** The old helper read every 8-digit code as EAN-8: a UPC-E code was then rejected (wrong check digit) or, in about 1 in 10 cases, accepted as the wrong EAN-8.
+- **Decision: expand.** `expand_upce` / `expandUpcE` turn an 8-digit UPC-E (number system 0 or 1, the GS1 rules for last digit 0–2, 3, 4 and 5–9) into the 12-digit UPC-A and check the check digit. `normalise_gtin14(raw, upc_e=True)` / `normaliseGtin14(raw, { upcE: true })` use it. Without the flag, 8 digits are EAN-8. The scanner reports the symbology, so the app passes the flag: ZXing on Android, and AVFoundation/Vision on iOS. Phase 5 must check how iOS reports UPC-E (8 digits as `upce`, or already expanded) and pass the flag only for 8-digit UPC-E. Alternative: reject UPC-E. Rejected because small US products (imported sweets, drinks) only carry UPC-E.
+- **Open Food Facts keeps 8-digit codes as 8 digits (review round 1).** Its `normalize_code_zeroes` does not expand UPC-E, so an OFF product printed as UPC-E may be stored under the 8 UPC-E digits, while the app looks it up under the expanded UPC-A. **Rule for the future build script** (none exists yet, so this is not code): for an 8-digit OFF code that is also a valid UPC-E (number system 0 or 1, `expand_upce(code)` is not `None`), index the product under both its EAN-8 reading (`normalise_gtin14(code)`, if that is a product) and `normalise_gtin14(code, upc_e=True)`. A scanned UPC-E (expanded in the app) and a scanned EAN-8 then both match. The extra index row costs almost nothing; a wrong EAN-8/UPC-E collision would need two real products with the same 8 digits, which this subset is unlikely to have.
+- **Only the 8-digit form is accepted.** The 6- and 7-digit forms (no number system or no check digit) are ambiguous; ZXing returns 8 digits.
+- **Non-canonical UPC-E is accepted on purpose (review round 1).** Some 8-digit inputs are not the form GS1 would compress their UPC-A to, but they still expand to a valid UPC-A, so rejecting them gains nothing. A comment in both files says so.
+
+### Parity
+
+- **`tools/refdata/tests/gtin_vectors.json` holds about 80 classify/normalise vectors (product, restricted and invalid, some with the UPC-E flag), plus sections for UPC-E expansion, `check_digit_ok`, `compute_check_digit` and `is_restricted_code`.** pytest (`test_gtin.py`) and Jest (`src/__tests__/barcode-gtin.test.ts`) both run every section. The three former Python-only weighed/neighbour/indicator tests moved into the vectors (review round 1). Both suites keep a few own tests ("every UPC-A number system classifies like its EAN-13 form", UPC-E defaults).
+- **`compute_check_digit` and `is_restricted_code` raise on bad input (review round 1)**: `ValueError` / `Error` unless the body is 7, 11, 12 or 13 ASCII digits, or the GTIN is exactly 14 ASCII digits. Empty input raises too. Before, Python and TypeScript disagreed there (Python raised on non-digits, TypeScript returned a number). `check_digit_ok` still returns `False` for anything that is not 8, 12, 13 or 14 ASCII digits, and the classify functions never raise.
+- **The parity guard is `make check`**, whose `test` target runs `test-py` and `test-js`. No separate diff script: identical vectors in both suites are enough.
+- **The JSON is plain ASCII** (`\u` escapes for the non-ASCII cases), so no editor or OS can change the bytes. Jest reads it with `fs` instead of `import`, so the app bundle never contains test data.
+- **The TS port is a straight port** (same function names in camelCase, same branch order). It has no dependencies.
+
+### Checks
+
+- No UI in this ticket, so no emulator run and no screenshot. The scanner screen will call `classifyBarcode` in phase 5.
