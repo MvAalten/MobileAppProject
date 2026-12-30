@@ -1,0 +1,96 @@
+import { validateMigrations } from '@/db/migrate';
+import { LATEST_SCHEMA_VERSION, MIGRATIONS } from '@/db/migrations';
+import { EXERCISE_SEED } from '@/exercises/seed';
+
+import { openMemorySql, type MemorySql } from './helpers/memory-sql';
+
+// migrate.ts imports the real native module for its default file functions.
+jest.mock('@/db/native', () => ({ isDatabaseAvailable: true, databaseFiles: {} }));
+
+const templatesMigration = MIGRATIONS.find((m) => m.name === 'workout_templates');
+
+/** Runs migrations `from` .. `to` (1-based versions), each in its own transaction, as migrate does. */
+async function applyUpTo(sql: MemorySql, to: number, from = 1): Promise<void> {
+  for (const migration of MIGRATIONS.slice(from - 1, to)) {
+    await sql.transaction(async (tx) => {
+      await migration.up(tx);
+      await tx.execute(`PRAGMA user_version = ${migration.version}`);
+    });
+  }
+}
+
+async function userVersion(sql: MemorySql): Promise<unknown> {
+  return (await sql.execute('PRAGMA user_version')).rows[0]?.user_version;
+}
+
+describe('migration 0003 (workout templates)', () => {
+  it('is version 3, is the latest schema, and the list validates', () => {
+    expect(templatesMigration?.version).toBe(3);
+    expect(LATEST_SCHEMA_VERSION).toBe(3);
+    expect(() => validateMigrations(MIGRATIONS)).not.toThrow();
+  });
+
+  it('on a fresh database creates both tables with the expected columns and version 3', async () => {
+    const sql = openMemorySql();
+    await applyUpTo(sql, 3);
+
+    const templateColumns = (await sql.execute('PRAGMA table_info(workout_templates)')).rows.map((r) => r.name);
+    expect(templateColumns).toEqual(['id', 'name', 'created_at', 'updated_at']);
+    const listColumns = (await sql.execute('PRAGMA table_info(workout_template_exercises)')).rows.map(
+      (r) => r.name,
+    );
+    expect(listColumns).toEqual(['template_id', 'position', 'exercise_id', 'target_sets']);
+
+    const strict = await sql.execute(
+      "SELECT name FROM pragma_table_list WHERE name IN ('workout_templates', 'workout_template_exercises') AND strict = 1",
+    );
+    expect(strict.rows.map((r) => r.name).sort()).toEqual(['workout_template_exercises', 'workout_templates']);
+
+    expect(await userVersion(sql)).toBe(3);
+    expect((await sql.execute('SELECT count(*) AS n FROM exercises')).rows[0]?.n).toBe(EXERCISE_SEED.exercises.length);
+    sql.close();
+  });
+
+  it('upgrades a version 2 database without touching the exercise library', async () => {
+    const sql = openMemorySql();
+    await applyUpTo(sql, 2);
+    expect(await userVersion(sql)).toBe(2);
+    const before = (await sql.execute('SELECT id, name, archived FROM exercises ORDER BY id')).rows;
+
+    await applyUpTo(sql, 3, 3);
+
+    expect(await userVersion(sql)).toBe(3);
+    expect((await sql.execute('SELECT id, name, archived FROM exercises ORDER BY id')).rows).toEqual(before);
+    expect((await sql.execute('SELECT count(*) AS n FROM workout_templates')).rows[0]?.n).toBe(0);
+    sql.close();
+  });
+
+  it('rolls back the tables and the version when a statement of the migration fails', async () => {
+    const sql = openMemorySql();
+    await applyUpTo(sql, 2);
+    let creates = 0;
+    const failing = {
+      execute: async (text: string, params?: (string | number | null)[]) => {
+        if (text.startsWith('CREATE TABLE workout_template_exercises')) {
+          creates += 1;
+          throw new Error('disk full');
+        }
+        return sql.execute(text, params);
+      },
+    };
+    await expect(
+      sql.transaction(async (tx) => {
+        await templatesMigration!.up(failing);
+        await tx.execute('PRAGMA user_version = 3');
+      }),
+    ).rejects.toThrow('disk full');
+
+    expect(creates).toBe(1);
+    expect(await userVersion(sql)).toBe(2);
+    const tables = await sql.execute(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'workout_template%'",
+    );
+    expect(tables.rows).toEqual([]);
+    sql.close();
+  });
+});
