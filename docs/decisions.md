@@ -1217,7 +1217,7 @@ Data and API only, no screen. The user adds a food that is not in the bundled da
 
 ### Ids and the random source
 
-- Id: `cf-` plus 32 lower-case hex characters from 16 random bytes. The bytes come from the caller (`createCustomFood` takes `randomBytes`), so `src/food/custom-foods.ts` does not import `@/platform` and stays device-free. The app passes `deviceCrypto.randomBytes`, the same CSPRNG the custom exercises use. A test loads the module with `@/platform` mocked to throw.
+- Id: `cf-` plus 32 lower-case hex characters from 16 random bytes. The bytes come from the caller (`createCustomFood` takes `randomBytes`); no caller exists yet, and the ticket that wires it must pass `deviceCrypto.randomBytes`, so `src/food/custom-foods.ts` does not import `@/platform` and stays device-free. The app passes `deviceCrypto.randomBytes`, the same CSPRNG the custom exercises use. A test loads the module with `@/platform` mocked to throw.
 
 ### Archive instead of delete
 

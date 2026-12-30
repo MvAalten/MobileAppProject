@@ -156,7 +156,7 @@ describe('nutrient bounds', () => {
     sql.close();
   });
 
-  it('refuses 1001 and accepts 1000 as a value for grams', async () => {
+  it('refuses 1001 and 1000 as a value for grams (1000 breaks the macro sum)', async () => {
     const sql = await openDatabase();
     await expect(create(sql, { name: 'Fat powder', fatG: 1001 })).rejects.toThrow('Fat must be from 0 to 1000');
     await expect(create(sql, { name: 'Fat powder', fatG: 1000 })).rejects.toThrow('may not exceed');

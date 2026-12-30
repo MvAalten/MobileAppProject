@@ -27,6 +27,7 @@ describe('migration 0006 (custom foods)', () => {
   it('is version 6, is the latest schema, and the list validates', () => {
     expect(foodsMigration?.version).toBe(6);
     expect(LATEST_SCHEMA_VERSION).toBe(6);
+    expect(LATEST_SCHEMA_VERSION).toBe(Math.max(...MIGRATIONS.map((m) => m.version)));
     expect(() => validateMigrations(MIGRATIONS)).not.toThrow();
   });
 

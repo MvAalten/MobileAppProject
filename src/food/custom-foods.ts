@@ -321,6 +321,22 @@ export async function updateCustomFood(
   patch: CustomFoodPatch,
   options: ClockOptions = {},
 ): Promise<CustomFood> {
+  // The read, the macro check and the write run in one transaction, so two quick saves cannot both
+  // pass the check against the same stored row.
+  let result: CustomFood | undefined;
+  await sql.transaction(async (tx) => {
+    result = await applyCustomFoodUpdate(tx, id, patch, options);
+  });
+  if (!result) throw new Error('custom food update produced no result');
+  return result;
+}
+
+async function applyCustomFoodUpdate(
+  sql: Sql,
+  id: string,
+  patch: CustomFoodPatch,
+  options: ClockOptions,
+): Promise<CustomFood> {
   const current = await readRow(sql, id);
   if (!current) throw new CustomFoodNotFoundError(id);
 

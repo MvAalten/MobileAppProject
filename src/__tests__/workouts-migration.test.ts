@@ -209,7 +209,7 @@ describe('migration 0005 (superset group)', () => {
 
   it('is version 5 and the list validates', () => {
     expect(supersets?.version).toBe(5);
-    expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(5);
+    expect(MIGRATIONS.map((m) => m.version)).toContain(5);
     expect(() => validateMigrations(MIGRATIONS)).not.toThrow();
   });
 
