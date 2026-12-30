@@ -1,0 +1,11 @@
+/**
+ * Errors shared by the workout modules. This file imports nothing, so a module that only needs an
+ * error class does not pull in the device platform.
+ */
+
+export class WorkoutInputError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'WorkoutInputError';
+  }
+}
