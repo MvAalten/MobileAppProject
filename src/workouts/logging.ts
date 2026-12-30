@@ -175,18 +175,21 @@ function checkDuration(value: unknown): number {
   return value;
 }
 
-/** A number from 0 to 1000 in the entered unit, with at most 2 decimals. */
+/**
+ * A number from 0 to 1000 in the entered unit, with at most 2 decimals. Returns the value rounded to
+ * 2 decimals, so float noise such as 0.1 + 0.2 is stored as 0.3. A value with a third decimal is refused.
+ */
 function checkWeight(value: unknown): number {
   if (
     typeof value !== 'number' ||
     !Number.isFinite(value) ||
     value < 0 ||
     value > WEIGHT_MAX ||
-    Math.abs(value * 100 - Math.round(value * 100)) > 1e-6
+    Math.abs(value * 100 - Math.round(value * 100)) > 1e-9
   ) {
     throw new WorkoutInputError(`Weight must be a number from 0 to ${WEIGHT_MAX} with at most 2 decimals.`);
   }
-  return value;
+  return Math.round(value * 100) / 100;
 }
 
 /**

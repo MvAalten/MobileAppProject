@@ -188,6 +188,18 @@ describe('reps, weight and duration bounds', () => {
     sql.close();
   });
 
+  it('weight: float noise is stored rounded (0.1 + 0.2 becomes 0.3), and 1.000000001 is refused', async () => {
+    const { sql, entry } = await setup();
+    const set = await logSet(sql, entry, { setType: 'normal', reps: 5, weight: 0.1 + 0.2, unit: 'kg' }, { now: NOW });
+    const row = (await sql.execute('SELECT entered_weight FROM workout_sets WHERE id = ?', [set])).rows[0];
+    expect(row?.entered_weight).toBe(0.3);
+    await expectInputError(
+      logSet(sql, entry, { setType: 'normal', reps: 5, weight: 1.000000001, unit: 'kg' }, { now: NOW }),
+      'Weight must be a number from 0 to 1000 with at most 2 decimals',
+    );
+    sql.close();
+  });
+
   it('weight: 0 to 1000 with at most 2 decimals is accepted, the rest is refused', async () => {
     const { sql, entry } = await setup();
     for (const weight of [0, 0.01, 2.5, 99.99, 1000]) {

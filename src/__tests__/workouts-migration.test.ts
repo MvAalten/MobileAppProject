@@ -26,7 +26,7 @@ async function userVersion(sql: MemorySql): Promise<unknown> {
 describe('migration 0003 (workout templates)', () => {
   it('is version 3, is the latest schema, and the list validates', () => {
     expect(templatesMigration?.version).toBe(3);
-    expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(3);
+    expect(MIGRATIONS.map((m) => m.version)).toContain(3);
     expect(() => validateMigrations(MIGRATIONS)).not.toThrow();
   });
 

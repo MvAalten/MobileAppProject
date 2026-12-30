@@ -8,7 +8,7 @@ import type { Migration } from './types';
  * Weights are stored in kg (`weight_kg`). The value and unit the user entered are kept too
  * (`entered_weight`, `entered_unit`), and are all NULL when a set has no weight. The per-type rules in
  * the last CHECK are the same as in `src/workouts/logging.ts`, which gives readable errors; the database
- * refuses anything else. `exercise_id` has no cascade: exercises are archived, never deleted.
+ * refuses a value outside those bounds, a missing required value, or a unit that does not match the weight. `exercise_id` has no cascade: exercises are archived, never deleted.
  *
  * The app connection does not enable SQLite foreign keys, so the cascades here do not run in the app.
  * `src/workouts/logging.ts` deletes the children itself where it deletes anything (only one set).
