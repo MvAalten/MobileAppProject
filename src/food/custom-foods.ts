@@ -14,7 +14,8 @@
 import { classifyBarcode } from '@/barcode/gtin';
 import type { Database } from '@/db';
 
-type Sql = Pick<Database['connection'], 'execute'>;
+type Sql = Pick<Database['connection'], 'execute' | 'transaction'>;
+type Reader = Pick<Database['connection'], 'execute'>;
 
 /** Source of random bytes for the id suffix. The app passes the platform CSPRNG. */
 export type RandomBytes = (count: number) => Promise<Uint8Array>;
@@ -234,14 +235,14 @@ function toCustomFood(row: Row): CustomFood {
 
 const SELECT_COLUMNS = `id, name, barcode, kcal, protein_g, carbs_g, fat_g, fibre_g, archived, created_at, updated_at`;
 
-async function readRow(sql: Sql, id: string): Promise<CustomFood | null> {
+async function readRow(sql: Reader, id: string): Promise<CustomFood | null> {
   const result = await sql.execute(`SELECT ${SELECT_COLUMNS} FROM custom_foods WHERE id = ?`, [id]);
   const row = result.rows[0];
   return row ? toCustomFood(row) : null;
 }
 
 /** Throws if another custom food (archived or not) already has this barcode. */
-async function checkBarcodeFree(sql: Sql, barcode: string, ownId: string | null): Promise<void> {
+async function checkBarcodeFree(sql: Reader, barcode: string, ownId: string | null): Promise<void> {
   const result = await sql.execute('SELECT id FROM custom_foods WHERE barcode = ? AND id <> ? LIMIT 1', [
     barcode,
     ownId ?? '',
@@ -332,7 +333,7 @@ export async function updateCustomFood(
 }
 
 async function applyCustomFoodUpdate(
-  sql: Sql,
+  sql: Reader,
   id: string,
   patch: CustomFoodPatch,
   options: ClockOptions,
