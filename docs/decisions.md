@@ -1170,5 +1170,5 @@ through the existing `updateSet` in `src/workouts/logging.ts`. Tests: `src/__tes
 
 ### Deleting a whole workout is not part of this ticket
 
-- There is no workout delete in this ticket. It would be the second hard delete at workout level (after
+- There is no workout delete in this ticket. It would be the second hard delete of a logged item (after
   `deleteSet`), so it needs an explicit decision by the user before it is built.

@@ -16,9 +16,9 @@
  * - A refused edit writes nothing.
  */
 import type { Database } from '@/db';
-import { WorkoutInputError } from './errors';
+import { WorkoutInputError, WorkoutNotFoundError } from './errors';
 import { toIsoInstant } from './instants';
-import { validateNote, WorkoutNotFoundError } from './logging';
+import { validateNote } from './notes';
 
 type Sql = Pick<Database['connection'], 'execute' | 'transaction'>;
 
