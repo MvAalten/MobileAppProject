@@ -79,6 +79,7 @@ help:
 	@echo Android: make android / emulator / avd / release-smoke
 	@echo "release-smoke WARNING: uninstalling <pkg> on <serial>: ALL app data (database, key) will be deleted"
 	@echo Setup:   make setup
+	@echo Data:    make refdata-exercises-download (network, once) / make refdata-exercises (offline rebuild)
 	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / test-py / test-deps / test-release-manifest / test-op-sqlite / test-release-smoke / test-platform-guard / test-inspect-backup / test-js / deps / release-manifest / op-sqlite / doctor
 
 # ---- run --------------------------------------------------------------

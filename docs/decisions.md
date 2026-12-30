@@ -779,7 +779,8 @@ The app ships with a text-only exercise library that the lifting screens can pic
 ### Source and license (verified)
 
 - **Used: free-exercise-db** (https://github.com/yuhonas/free-exercise-db), pinned to commit `a304abf2afcf2d2e89db658431f2a1ae52b5ebf1`. Its `LICENSE` file, checked at that commit, is **The Unlicense**: "This is free and unencumbered software released into the public domain." The file is committed as `tools/refdata/exercises/raw/LICENSE` (SHA-256 `6b0382b1…`). The data file checked is `dist/exercises.json` (897 exercises, SHA-256 `92bc8e1d…`), committed as `tools/refdata/exercises/raw/free-exercise-db-exercises.json`.
-- **Attribution:** not required by the Unlicense. The attribution text we use is "Exercise names and instructions: free-exercise-db by yuhonas, public domain (Unlicense)". It is kept in the seed file's `source` and `license` fields and in this section. It is not yet shown in the app; an About/attribution screen is a later ticket.
+- **Attribution:** not required by the Unlicense. The attribution text we use is "Exercise names and instructions: free-exercise-db by yuhonas, public domain (Unlicense)". The seed file's `source` and `license` fields name the source and license; the full attribution line is only in this section. It is not yet shown in the app; an About/attribution screen is a later ticket.
+- **Startup cost (accepted):** the seed is a static import (about 860 KB of JSON), so it is parsed on every cold start, not only when the migration runs. Acceptable for now; if startup time matters, load it lazily inside the migration instead.
 - **wger: left out.** This ticket did not verify wger's data license, so its data is not used. A later ticket can add it after the license for the exercise text is checked and any share-alike or attribution duty is designed in.
 - **Images are not used** (text only, per the concept). The `images` field is dropped.
 

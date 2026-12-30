@@ -34,9 +34,11 @@ export const EXERCISE_SEED = seedFile as ExerciseSeedFile;
 export const SEED_SOURCE = EXERCISE_SEED.source;
 
 /**
- * Insert the library into `exercises`. `INSERT OR IGNORE` on the primary key makes it safe to run
- * again: a row that exists is left alone, archived or not, so a user's archived exercise is never
- * un-archived and nothing is added twice. Run inside a transaction (the migration does).
+ * Insert the library into `exercises`. `ON CONFLICT(id) DO NOTHING` makes it safe to run again: a
+ * row that exists is left alone, archived or not, so a user's archived exercise is never
+ * un-archived and nothing is added twice. Unlike `INSERT OR IGNORE`, any other constraint failure
+ * (NOT NULL, CHECK) still throws, so a bad row rolls the migration back instead of committing a
+ * short library. Run inside a transaction (the migration does).
  */
 export async function insertExerciseSeed(
   sql: Sql,
@@ -45,9 +47,10 @@ export async function insertExerciseSeed(
 ): Promise<void> {
   for (const row of rows) {
     await sql.execute(
-      `INSERT OR IGNORE INTO exercises
+      `INSERT INTO exercises
          (id, name, category, primary_muscles, secondary_muscles, equipment, instructions, source, archived, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
+       ON CONFLICT(id) DO NOTHING`,
       [
         row.id,
         row.name,

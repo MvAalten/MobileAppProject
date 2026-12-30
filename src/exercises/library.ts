@@ -25,7 +25,14 @@ const COLUMNS = `id, name, category, primary_muscles, secondary_muscles, equipme
   instructions, source, archived, created_at`;
 
 function stringList(value: unknown, column: string): string[] {
-  const parsed: unknown = typeof value === 'string' ? JSON.parse(value) : null;
+  let parsed: unknown = null;
+  if (typeof value === 'string') {
+    try {
+      parsed = JSON.parse(value);
+    } catch {
+      // Fall through to the named error below; the JSON text itself is not repeated.
+    }
+  }
   if (!Array.isArray(parsed) || !parsed.every((item) => typeof item === 'string')) {
     throw new Error(`exercises.${column} holds something other than a list of names.`);
   }
