@@ -7,11 +7,12 @@
 import { appMeta } from './0001-app-meta';
 import { exercises } from './0002-exercises';
 import { workoutTemplates } from './0003-workout-templates';
+import { workoutLogging } from './0004-workout-logging';
 import type { Migration } from './types';
 
 export type { Migration } from './types';
 
-export const MIGRATIONS: readonly Migration[] = [appMeta, exercises, workoutTemplates];
+export const MIGRATIONS: readonly Migration[] = [appMeta, exercises, workoutTemplates, workoutLogging];
 
 /** The schema version this app writes: the version of the last migration. */
 export const LATEST_SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1]?.version ?? 0;

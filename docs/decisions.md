@@ -857,3 +857,52 @@ A template is a named, ordered list of exercises, each with a target number of s
 
 - `src/__tests__/workouts-templates.test.ts`: create and validate, rename, the 50-exercise and duplicate limits, replacing and reordering, archived exercises, delete, and the database CHECK and UNIQUE constraints.
 - `src/__tests__/workouts-migration.test.ts`: a fresh database, an upgrade from version 2 that leaves the library unchanged, and a failed migration that rolls back.
+
+## Ticket: log sets
+
+A workout is a session on a date. It has ordered exercises, and each exercise has ordered sets. Every set is saved the moment it is logged, so a crash loses nothing. This ticket adds the data and write API only (no UI): `src/workouts/logging.ts`, migration 0004.
+
+### Schema: migration 0004
+
+- `workouts` (`id` `wrk-` + 32 hex, `started_at`, `finished_at` nullable, `note` nullable and at most 500 characters, `created_at`), STRICT.
+- `workout_exercises` (`id` `wrx-` + 32 hex, `workout_id`, `position`, `exercise_id`, `created_at`), STRICT. `UNIQUE (workout_id, position)`. The same exercise may appear twice, so there is no unique on the exercise. `exercise_id` references `exercises(id)` with no cascade.
+- `workout_sets` (`id` `wrs-` + 32 hex, `workout_exercise_id`, `position`, `set_type`, `reps`, `weight_kg`, `entered_weight`, `entered_unit`, `duration_seconds`, `completed_at`, `created_at`), STRICT. `UNIQUE (workout_exercise_id, position)`.
+- The database also enforces the set rules (a CHECK per set type, the weight and unit pairing, and the bounds), so a row the app could not write is refused even by other code.
+- Cascades on `workout_id` and `workout_exercise_id` are declared, but the app connection does not enable foreign keys, so nothing relies on them.
+
+### Set types and their values
+
+| Type | Reps | Weight | Duration |
+| --- | --- | --- | --- |
+| `normal`, `warmup`, `dropset`, `failure`, `amrap` | required | required | not used |
+| `bodyweight` | required | optional | not used |
+| `timed` | not used | optional | required (seconds) |
+
+- Types are stored as text, exactly these seven names. Any other value is refused.
+- A field that is not used for the type must be left empty; a required field may not be empty.
+- Reps: a whole number from 0 to 1000. Weight: a number from 0 to 1000 in the entered unit, with at most 2 decimals. Duration: a whole number of seconds from 0 to 86400.
+- A weight needs a unit (`kg` or `lbs`). A unit without a weight is refused.
+- The error messages name the field, never the value.
+
+### Units
+
+- Every weight is stored in kg in `weight_kg`. kg is stored as entered.
+- lbs convert with 1 lb = 0.45359237 kg, rounded to 0.01 kg. A positive weight never rounds down to 0: it stores as 0.01 kg at least.
+- The value and unit the user entered are kept in `entered_weight` and `entered_unit`, so the screen can show what was typed. Both are NULL when a set has no weight.
+
+### Write API
+
+- `startWorkout` (optional note; returns the id), `finishWorkout` (sets `finished_at` once; a finished workout is left alone), `addExerciseToWorkout` (the exercise must exist, archived is fine; the same exercise may be added again), `logSet` (validates, appends at the next position, writes in its own transaction, returns the id), `updateSet` (same checks; replaces the values and the type, keeps position and times).
+- Reads: `getWorkout` (exercises in position order, each with its current name and `archived` flag, sets in position order) and `listWorkouts` (newest first, open and finished, no sets).
+- Logging a set, or changing one, touches only that set. Other sets, the exercise and the workout are not changed.
+- An open workout is listed and readable like any other. Nothing is held in memory, so the sets saved so far are there after a restart.
+
+### The only hard delete
+
+- `deleteSet` deletes one set. It is the only hard delete in workout logging. It does not renumber the other sets; their positions keep their order.
+- No function deletes a workout or a workout exercise, and no function deletes an exercise. A test checks the exports of `src/workouts/logging.ts`.
+
+### Tests
+
+- `src/__tests__/workouts-logging.test.ts`: each set type's required, optional and forbidden fields; reps, weight and duration bounds and the 2-decimal rule; the lbs conversion and the kept entered value; saving, updating and deleting one set without touching the others; the same exercise twice in one workout; an archived exercise still shown; an open workout listed and readable; the database CHECK and UNIQUE constraints; the note limit; the exports.
+- `src/__tests__/workouts-migration.test.ts`: migration 0004 on a fresh database, an upgrade from version 3 that leaves templates and the library unchanged, and a failed migration that rolls back.
