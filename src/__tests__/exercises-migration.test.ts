@@ -54,7 +54,7 @@ describe('migration 0002 (exercises)', () => {
     const sql = await openAtV1();
     const failing = {
       execute: async (text: string, params?: (string | number | null)[]) => {
-        if (text.startsWith('INSERT OR IGNORE INTO exercises') && params?.[0] === EXERCISE_SEED.exercises[5]!.id) {
+        if (text.startsWith('INSERT INTO exercises') && params?.[0] === EXERCISE_SEED.exercises[5]!.id) {
           throw new Error('disk full');
         }
         return sql.execute(text, params);

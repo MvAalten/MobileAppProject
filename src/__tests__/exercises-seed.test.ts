@@ -87,6 +87,15 @@ describe('insertExerciseSeed', () => {
     sql.close();
   });
 
+  it('throws on a constraint failure instead of skipping the row', async () => {
+    const sql = openMemorySql();
+    await createTable(sql);
+    const broken: ExerciseSeedRow[] = [{ ...EXERCISE_SEED.exercises[0]!, name: null as unknown as string }];
+    await expect(insertExerciseSeed(sql, CREATED, broken)).rejects.toThrow();
+    expect(await count(sql)).toBe(0);
+    sql.close();
+  });
+
   it('rejects an archived value other than 0 or 1', async () => {
     const sql = openMemorySql();
     await createTable(sql);
