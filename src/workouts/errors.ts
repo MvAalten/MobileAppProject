@@ -10,7 +10,6 @@ export class WorkoutInputError extends Error {
   }
 }
 
-/** Thrown when a workout id does not exist. Lives here so device-free modules can throw it. */
 export class WorkoutNotFoundError extends Error {
   constructor(id: string) {
     super(`No workout with id ${id}.`);
