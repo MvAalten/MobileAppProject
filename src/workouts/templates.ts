@@ -86,6 +86,8 @@ export function validateTemplateName(name: unknown): string {
   if (typeof name !== 'string') throw new TemplateInputError('Name must be text.');
   const trimmed = name.trim();
   if (trimmed === '') throw new TemplateInputError('Name must not be empty.');
+  // SQLite's length() stops at a NUL, so a name with one would fail the table's CHECK with a raw error.
+  if (trimmed.includes('\u0000')) throw new TemplateInputError('Name must not contain control characters.');
   if (codePointLength(trimmed) > TEMPLATE_NAME_MAX_LENGTH) {
     throw new TemplateInputError(`Name must be at most ${TEMPLATE_NAME_MAX_LENGTH} characters.`);
   }
@@ -186,10 +188,10 @@ export async function setTemplateExercises(
   items: TemplateExerciseInput[],
   options: TemplateOptions = {},
 ): Promise<void> {
-  const entries = validateTemplateExercises(items);
   const now = options.now ?? new Date().toISOString();
   await sql.transaction(async (tx) => {
     await requireTemplate(tx, id);
+    const entries = validateTemplateExercises(items);
     for (const [position, entry] of entries.entries()) {
       const found = await tx.execute('SELECT id FROM exercises WHERE id = ?', [entry.exerciseId]);
       if (found.rows.length === 0) {

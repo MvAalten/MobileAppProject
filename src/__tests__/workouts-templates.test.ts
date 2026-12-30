@@ -69,6 +69,12 @@ async function onlyTemplateId(sql: MemorySql): Promise<string> {
 }
 
 describe('create and validate', () => {
+  it('rejects a name with a NUL character as an input error, not a raw SQLite error', async () => {
+    const sql = await openApp();
+    await expect(createTemplate(sql, 'Push\u0000day')).rejects.toThrow(TemplateInputError);
+    sql.close();
+  });
+
   it('creates a template with trimmed name, an empty list, and a tpl- id', async () => {
     const sql = await openApp();
     const id = await createTemplate(sql, '  Push day  ', { now: NOW });
