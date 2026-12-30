@@ -26,7 +26,7 @@ async function userVersion(sql: MemorySql): Promise<unknown> {
 describe('migration 0003 (workout templates)', () => {
   it('is version 3, is the latest schema, and the list validates', () => {
     expect(templatesMigration?.version).toBe(3);
-    expect(LATEST_SCHEMA_VERSION).toBe(3);
+    expect(LATEST_SCHEMA_VERSION).toBeGreaterThanOrEqual(3);
     expect(() => validateMigrations(MIGRATIONS)).not.toThrow();
   });
 
@@ -91,6 +91,114 @@ describe('migration 0003 (workout templates)', () => {
       "SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'workout_template%'",
     );
     expect(tables.rows).toEqual([]);
+    sql.close();
+  });
+});
+
+describe('migration 0004 (workout logging)', () => {
+  const logging = MIGRATIONS.find((m) => m.name === 'workout_logging');
+
+  it('is version 4, is the latest schema, and the list validates', () => {
+    expect(logging?.version).toBe(4);
+    expect(LATEST_SCHEMA_VERSION).toBe(4);
+    expect(() => validateMigrations(MIGRATIONS)).not.toThrow();
+  });
+
+  it('on a fresh database creates the three tables as STRICT with the expected columns, and version 4', async () => {
+    const sql = openMemorySql();
+    await applyUpTo(sql, 4);
+
+    const columns = async (table: string) => (await sql.execute(`PRAGMA table_info(${table})`)).rows.map((r) => r.name);
+    expect(await columns('workouts')).toEqual(['id', 'started_at', 'finished_at', 'note', 'created_at']);
+    expect(await columns('workout_exercises')).toEqual(['id', 'workout_id', 'position', 'exercise_id', 'created_at']);
+    expect(await columns('workout_sets')).toEqual([
+      'id',
+      'workout_exercise_id',
+      'position',
+      'set_type',
+      'reps',
+      'weight_kg',
+      'entered_weight',
+      'entered_unit',
+      'duration_seconds',
+      'completed_at',
+      'created_at',
+    ]);
+
+    const strict = await sql.execute(
+      "SELECT name FROM pragma_table_list WHERE name IN ('workouts', 'workout_exercises', 'workout_sets') AND strict = 1",
+    );
+    expect(strict.rows.map((r) => r.name).sort()).toEqual(['workout_exercises', 'workout_sets', 'workouts']);
+
+    expect(await userVersion(sql)).toBe(4);
+    sql.close();
+  });
+
+  it('upgrades a version 3 database without touching templates or the exercise library', async () => {
+    const sql = openMemorySql();
+    await applyUpTo(sql, 3);
+    await sql.execute(
+      "INSERT INTO workout_templates (id, name, created_at, updated_at) VALUES ('tpl-keep', 'Keep', '2026-03-01', '2026-03-01')",
+    );
+    const libraryBefore = (await sql.execute('SELECT id, name, archived FROM exercises ORDER BY id')).rows;
+
+    await applyUpTo(sql, 4, 4);
+
+    expect(await userVersion(sql)).toBe(4);
+    expect((await sql.execute('SELECT id FROM workout_templates')).rows.map((r) => r.id)).toEqual(['tpl-keep']);
+    expect((await sql.execute('SELECT id, name, archived FROM exercises ORDER BY id')).rows).toEqual(libraryBefore);
+    sql.close();
+  });
+
+  it('rolls back the tables and the version when a statement of the migration fails', async () => {
+    const sql = openMemorySql();
+    await applyUpTo(sql, 3);
+    let creates = 0;
+    const failing = {
+      execute: async (text: string, params?: (string | number | null)[]) => {
+        if (text.startsWith('CREATE TABLE workout_sets')) {
+          creates += 1;
+          throw new Error('disk full');
+        }
+        return sql.execute(text, params);
+      },
+    };
+    await expect(
+      sql.transaction(async (tx) => {
+        await logging!.up(failing);
+        await tx.execute('PRAGMA user_version = 4');
+      }),
+    ).rejects.toThrow('disk full');
+
+    expect(creates).toBe(1);
+    expect(await userVersion(sql)).toBe(3);
+    const tables = await sql.execute(
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('workouts', 'workout_exercises', 'workout_sets')",
+    );
+    expect(tables.rows).toEqual([]);
+    sql.close();
+  });
+
+  it('the schema refuses a second set at the same position and an unknown set type', async () => {
+    const sql = openMemorySql();
+    await applyUpTo(sql, 4);
+    await sql.execute("INSERT INTO workouts (id, started_at, created_at) VALUES ('w', '2026-03-01', '2026-03-01')");
+    await sql.execute(
+      "INSERT INTO workout_exercises (id, workout_id, position, exercise_id, created_at) VALUES ('we', 'w', 0, '3_4_Sit-Up', '2026-03-01')",
+    );
+    await expect(
+      sql.execute(
+        "INSERT INTO workout_sets (id, workout_exercise_id, position, set_type, reps, completed_at, created_at) VALUES ('s1', 'we', 0, 'normal', 5, '2026-03-01', '2026-03-01')",
+      ),
+    ).rejects.toThrow(/CHECK constraint/);
+    await sql.execute(
+      "INSERT INTO workout_sets (id, workout_exercise_id, position, set_type, reps, weight_kg, entered_weight, entered_unit, completed_at, created_at) VALUES ('s1', 'we', 0, 'normal', 5, 60, 60, 'kg', '2026-03-01', '2026-03-01')",
+    );
+    await expect(
+      sql.execute(
+        "INSERT INTO workout_sets (id, workout_exercise_id, position, set_type, reps, weight_kg, entered_weight, entered_unit, completed_at, created_at) VALUES ('s2', 'we', 0, 'normal', 5, 60, 60, 'kg', '2026-03-01', '2026-03-01')",
+      ),
+    ).rejects.toThrow(/UNIQUE constraint/);
     sql.close();
   });
 });
