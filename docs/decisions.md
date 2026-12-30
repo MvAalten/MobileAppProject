@@ -941,3 +941,37 @@ When a set is started for an exercise, the app suggests the values from the last
 ### Tests
 
 - `src/__tests__/workouts-history.test.ts`: no history (null, empty list, nothing copied); the newest workout wins over the newest exercise row; the current workout is excluded and an empty entry in it hides older history only when it is not excluded; `before`; archived exercises keep history; the sets are in position order; the suggestion takes the matching position, the last set past the end, and rejects a negative position; a newer workout with only warm-ups is skipped; the set type is the one in history; lbs stay lbs; copy adds the sets in order with the call time; copy keeps the units; copy is all-or-nothing (a stored row the database accepts but `validateSet` refuses); the source is never the entry's own workout.
+
+## Ticket: supersets
+
+A superset groups two or more consecutive exercise entries of one workout that are done back to back. This ticket adds the data and the API only (no UI): migration 0005 and `src/workouts/supersets.ts`.
+
+### Schema: migration 0005
+
+- One column: `workout_exercises.superset_group INTEGER`, nullable, `CHECK (superset_group IS NULL OR superset_group >= 1)`. NULL means the entry is in no superset. Existing rows get NULL.
+- The table is otherwise unchanged. Migrations 0001 to 0004 are not edited.
+
+### Rules (`setSuperset`)
+
+- 2 to 6 entries, each named once, all from the same workout. Anything else is a `WorkoutInputError`.
+- No entry may already be in a group. Such an entry is refused, never moved.
+- The entries must occupy a run of consecutive positions with no other entry between them.
+- The group takes that run. It is laid out in the order the ids are given, starting at the lowest position of the run. Entries outside the run do not move.
+- The group id is per workout: MAX(`superset_group`) + 1 in that workout, read inside the transaction. The first group of a workout is 1. A cleared id can come back once it is the highest one.
+- One transaction: a refused call changes nothing.
+
+### Clearing and listing
+
+- `clearSuperset(sql, workoutId, groupId)` sets the column to NULL on all entries of the group. Positions are kept. An unknown group id changes nothing.
+- `listSupersetGroups(sql, workoutId)` returns `[{ group, workoutExerciseIds }]`, groups in the position order of their first entry, entries in position order.
+- `getWorkout` returns `supersetGroup` (number or null) on each exercise. No other field changed.
+
+### A group is a label
+
+- Supersets never change a set, an exercise or a workout. No function here deletes anything, and the export test in `workouts-logging.test.ts` still holds: the only hard delete is `deleteSet`.
+- Moving positions inside a run is the only write to existing rows besides the group column. It touches no set.
+
+### Tests
+
+- `src/__tests__/workouts-supersets.test.ts`: groups of two and three (with the given order); refused with one entry, seven entries, a duplicate, another workout's entry, an entry already in a group, non-consecutive entries and unknown ids; clear keeps sets and positions and leaves other groups alone; the next id after a second group and after a clear; ids are per workout; `getWorkout` shows the group.
+- `src/__tests__/workouts-migration.test.ts`: migration 0005 on a fresh database (column, NULL default, CHECK), an upgrade from version 4 that leaves entries and sets unchanged, and a failed migration that rolls back.
