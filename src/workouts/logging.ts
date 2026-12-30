@@ -374,6 +374,16 @@ export function newSetId(randomBytes?: RandomBytes): Promise<string> {
   return newId(SET_ID_PREFIX, randomBytes);
 }
 
+/** A new workout id (`wrk-` + 32 hex). Used by `startWorkout` and by the workout copy. */
+export function newWorkoutId(randomBytes?: RandomBytes): Promise<string> {
+  return newId(WORKOUT_ID_PREFIX, randomBytes);
+}
+
+/** A new workout entry id (`wrx-` + 32 hex). Used by `addExerciseToWorkout` and by the workout copy. */
+export function newWorkoutExerciseId(randomBytes?: RandomBytes): Promise<string> {
+  return newId(WORKOUT_EXERCISE_ID_PREFIX, randomBytes);
+}
+
 /**
  * Appends already-validated values as the last set of a workout exercise. It opens no transaction of
  * its own, so the caller runs it inside one (`logSet` does, and so does the history copy, so several

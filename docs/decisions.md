@@ -1017,3 +1017,47 @@ each call reads the sets again. Tests: `src/__tests__/workouts-records.test.ts`.
   throws `WorkoutInputError`, the same as `before` in `history.ts`, which also refuses a value that is not a date.
 - Workouts are kept when `started_at` is at or after `since`, compared as instants (milliseconds), not strings,
   so `…10:00:00Z` and `…10:00:00.000Z` are the same cut-off.
+
+## Ticket: copy workout
+
+Copies a whole workout from a previous day into a new workout. Data and API only (`copyWorkout` in
+`src/workouts/copy-workout.ts`); no schema change and no UI. Tests: `src/__tests__/workouts-copy-workout.test.ts`.
+
+### The copy is a new workout, not an edit
+
+- `copyWorkout(sql, sourceWorkoutId, { now?, randomBytes? })` creates a new workout started at `now` (default: the
+  current time). It never changes the source: no row of the source workout, entry or set is written.
+- The new workout is open (`finished_at` NULL) and has `note` NULL, even when the source is finished or has a note.
+  The source's `started_at`, `finished_at` and the times of its sets and entries are not copied.
+- Returns `{ workoutId, exerciseCount, setCount }`.
+
+### What is copied
+
+- Every entry of the source, in the source's entry order, with the same `exercise_id`. Entries get positions 0, 1, 2, ...
+  The same exercise may appear twice, as in the source.
+- Archived exercises are copied as they are. The exercise is not changed and is not an error.
+- Every set of each entry, in order. Each set goes through `validateSet` and is written with `appendValidatedSet`, the
+  same path as `logSet`. Set type, reps, entered weight, entered unit and duration are carried over with the same
+  values. kg is derived from the entered value the same way as for a typed set (lbs 100 gives 45.36 kg; kg stays as entered).
+  Copied sets get `completed_at` = `created_at` = `now`.
+
+### Superset groups
+
+- Entries that share a group in the source share a new group in the copy. New group ids are 1, 2, ... in order of first
+  appearance in the entry order. The source's group ids are not kept, so a copy of a workout whose group 2 was first
+  gets group 1 there.
+- The group column is written directly in the same transaction (`superset_group` on the new entry). The rules of
+  `setSuperset` are not re-run: the copy keeps the source order, and the source's groups are already contiguous, so the
+  copy's groups are too.
+
+### One transaction, all or nothing
+
+- Everything runs in one `sql.transaction`. If any set of the source fails `validateSet`, the error is thrown
+  (`WorkoutInputError`) and nothing is created: not the workout row, not an entry, not a set.
+- A source id that does not exist throws `WorkoutNotFoundError` (the existing error from `logging.ts`) and writes nothing.
+
+### Reuse
+
+- Validation and insert are the same functions as `logSet` (`validateSet`, `appendValidatedSet`). The id helpers
+  `newWorkoutId` and `newWorkoutExerciseId` are exported from `logging.ts` next to `newSetId`, so the copy uses the same
+  id format.
