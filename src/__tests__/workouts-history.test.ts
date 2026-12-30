@@ -115,13 +115,13 @@ describe('which workout is the most recent', () => {
     sql.close();
   });
 
-  it('an empty entry in the current workout hides older history unless that workout is excluded', async () => {
+  it('an empty entry in a newer workout is skipped, so older history still shows', async () => {
     const sql = await openApp();
     await workoutWith(sql, EX_A, EARLY, EARLY, [KG_NORMAL(8, 40)]);
-    const { workout: current } = await workoutWith(sql, EX_A, NOW, NOW, []);
+    await workoutWith(sql, EX_A, NOW, NOW, []);
 
-    expect(await getLastSetsForExercise(sql, EX_A)).toEqual([]);
-    expect((await getLastSetsForExercise(sql, EX_A, { excludeWorkoutId: current })).map((s) => s.reps)).toEqual([8]);
+    expect((await getLastSetsForExercise(sql, EX_A)).map((s) => s.reps)).toEqual([8]);
+    expect((await prefillForNextSet(sql, EX_A))?.reps).toBe(8);
     sql.close();
   });
 
@@ -169,15 +169,15 @@ describe('the suggestion for the next set', () => {
       { setType: 'normal', reps: 3, weight: 70, unit: 'kg' },
     ]);
     expect(await prefillForNextSet(sql, EX_A, { nextPosition: 0 })).toEqual({
-      setType: 'warmup',
-      reps: 10,
-      enteredWeight: 20,
+      setType: 'normal',
+      reps: 5,
+      enteredWeight: 60,
       enteredUnit: 'kg',
     });
     expect(await prefillForNextSet(sql, EX_A, { nextPosition: 1 })).toEqual({
       setType: 'normal',
-      reps: 5,
-      enteredWeight: 60,
+      reps: 3,
+      enteredWeight: 70,
       enteredUnit: 'kg',
     });
     sql.close();
@@ -190,7 +190,7 @@ describe('the suggestion for the next set', () => {
       KG_NORMAL(3, 70),
     ]);
     expect((await prefillForNextSet(sql, EX_A, { nextPosition: 9 }))?.reps).toBe(3);
-    expect((await prefillForNextSet(sql, EX_A))?.setType).toBe('warmup');
+    expect((await prefillForNextSet(sql, EX_A))?.setType).toBe('normal');
     await expect(prefillForNextSet(sql, EX_A, { nextPosition: -1 })).rejects.toThrow(WorkoutInputError);
     sql.close();
   });
@@ -200,7 +200,19 @@ describe('the suggestion for the next set', () => {
     await workoutWith(sql, EX_A, EARLY, EARLY, [KG_NORMAL(8, 40)]);
     await workoutWith(sql, EX_A, MID, MID, [{ setType: 'warmup', reps: 10, weight: 20, unit: 'kg' }]);
     expect((await prefillForNextSet(sql, EX_A))?.reps).toBe(8);
-    expect((await getLastSetsForExercise(sql, EX_A)).map((s) => s.setType)).toEqual(['warmup']);
+    expect((await getLastSetsForExercise(sql, EX_A)).map((s) => s.setType)).toEqual(['normal']);
+    sql.close();
+  });
+
+  it('a warm-up at the same position is not suggested for a working set', async () => {
+    const sql = await openApp();
+    await workoutWith(sql, EX_A, EARLY, EARLY, [
+      { setType: 'warmup', reps: 10, weight: 20, unit: 'kg' },
+      KG_NORMAL(8, 40),
+    ]);
+    const prefill = await prefillForNextSet(sql, EX_A, { nextPosition: 0 });
+    expect(prefill?.setType).toBe('normal');
+    expect(prefill?.reps).toBe(8);
     sql.close();
   });
 
@@ -216,11 +228,12 @@ describe('the suggestion for the next set', () => {
       enteredWeight: 80,
       enteredUnit: 'kg',
     });
+    // A bodyweight set is not a working set, so position 1 falls back to the last working set.
     expect(await prefillForNextSet(sql, EX_A, { nextPosition: 1 })).toEqual({
-      setType: 'bodyweight',
-      reps: 12,
-      enteredWeight: null,
-      enteredUnit: null,
+      setType: 'failure',
+      reps: 6,
+      enteredWeight: 80,
+      enteredUnit: 'kg',
     });
     sql.close();
   });
@@ -297,6 +310,17 @@ describe('same as last time (copyLastWorkoutSets)', () => {
 
     // No excludeWorkoutId: the entry's own workout is still not a source, so the older workout is copied.
     expect(await copyLastWorkoutSets(sql, entry)).toBe(1);
+    sql.close();
+  });
+
+  it('skips a newer empty entry: the copy takes the last workout that has working sets', async () => {
+    const sql = await openApp();
+    await workoutWith(sql, EX_A, EARLY, EARLY, [KG_NORMAL(8, 40)]);
+    await workoutWith(sql, EX_A, MID, MID, []);
+    const { workout, entry } = await workoutWith(sql, EX_A, NOW, NOW, []);
+
+    expect(await copyLastWorkoutSets(sql, entry, { excludeWorkoutId: workout })).toBe(1);
+    expect((await getWorkout(sql, workout))?.exercises[0]?.sets.map((s) => s.reps)).toEqual([8]);
     sql.close();
   });
 

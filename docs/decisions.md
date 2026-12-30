@@ -921,14 +921,14 @@ When a set is started for an exercise, the app suggests the values from the last
 
 ### `getLastSetsForExercise`
 
-- Returns the sets of the most recent workout that has an entry for the exercise, in entry position then set position, with the stored values (kg, entered value and unit, duration). Empty if there is none.
-- Open and finished workouts both count. A workout with the exercise but no sets yet counts as the most recent one and gives an empty list. The spec says "contains that exercise", so this is kept literal; `prefillForNextSet` looks past such workouts.
+- Returns the sets of the most recent workout that has a working set (normal, failure or amrap) for the exercise, in entry position then set position, with the stored values (kg, entered value and unit, duration). Empty if there is none.
+- Open and finished workouts both count. A workout whose entry for the exercise is still empty is skipped, so an empty entry never hides older history. The same rule applies to the prefill and the copy. Empty only if no workout has a working set for the exercise.
 
 ### `prefillForNextSet`
 
 - Only workouts with a `normal`, `failure` or `amrap` set for the exercise count. A newer workout with only warm-ups or other types is skipped.
-- Matching position: the set at `nextPosition` (0-based, the position the new set will take; defaults to 0) in the exercise's sets of that workout, counted across its entries in order. If there is no set at that index, the last set is taken.
-- The returned `setType` is the type of that historical set, so a type that is not in the history is never invented. The type may be a warm-up or a timed set when the history has one at that position.
+- Matching position: the set at `nextPosition` (0-based, the position the new set will take; defaults to 0) among the working sets (normal, failure, amrap) of the exercise in that workout, counted across its entries in order. Warm-ups and other types do not take an index. If there is no set at that index, the last working set is taken.
+- The returned `setType` is the type of that historical set, so a type that is not in the history is never invented. It is always a working type (normal, failure or amrap).
 - Units: `enteredWeight` and `enteredUnit` are returned as stored. Nothing is converted.
 
 ### `copyLastWorkoutSets` ("same as last time")

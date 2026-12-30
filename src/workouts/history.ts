@@ -90,8 +90,13 @@ async function findLastWorkoutId(
     }
   }
   if (options.before !== undefined) {
+    // Compare instants, not strings: '…09:00:00Z' and '…09:00:00.000Z' are the same time.
+    const before = new Date(options.before);
+    if (Number.isNaN(before.getTime())) {
+      throw new WorkoutInputError('The history cut-off must be an ISO timestamp.');
+    }
     conditions.push('w.started_at < ?');
-    params.push(options.before);
+    params.push(before.toISOString());
   }
   if (options.requireSuggestion) {
     conditions.push(
@@ -135,9 +140,9 @@ async function setsOf(sql: Reader, workoutId: string, exerciseId: string): Promi
 }
 
 /**
- * The sets of the most recent workout that contains the exercise, in position order. Empty if there
- * is no such workout. A workout that has the exercise but no sets yet counts as the most recent one
- * and gives an empty list; use `prefillForNextSet` to look past it.
+ * The sets of the most recent workout that has a working set (normal, failure or amrap) for the
+ * exercise, in position order. Empty if there is no such workout. A workout whose entry for the
+ * exercise is still empty is skipped, the same as `prefillForNextSet` and the copy.
  */
 export async function getLastSetsForExercise(
   sql: Reader,
@@ -148,7 +153,7 @@ export async function getLastSetsForExercise(
   const workoutId = await findLastWorkoutId(sql, id, {
     exclude: [options.excludeWorkoutId],
     before: options.before,
-    requireSuggestion: false,
+    requireSuggestion: true,
   });
   if (workoutId === null) return [];
   return setsOf(sql, workoutId, id);
@@ -177,7 +182,9 @@ export async function prefillForNextSet(
   });
   if (workoutId === null) return null;
   const sets = await setsOf(sql, workoutId, id);
-  const picked = sets[position] ?? sets[sets.length - 1];
+  // Index over working sets only, so a warm-up never becomes the suggestion for a working set.
+  const working = sets.filter((set) => (SUGGESTED_SET_TYPES as readonly string[]).includes(set.setType));
+  const picked = working[position] ?? working[working.length - 1];
   if (!picked) return null;
   return {
     setType: picked.setType,
@@ -212,7 +219,7 @@ export async function copyLastWorkoutSets(
 
     const sourceId = await findLastWorkoutId(tx, exerciseId, {
       exclude: [String(row.workout_id), options.excludeWorkoutId],
-      requireSuggestion: false,
+      requireSuggestion: true,
     });
     if (sourceId === null) return;
 
