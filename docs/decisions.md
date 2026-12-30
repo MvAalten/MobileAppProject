@@ -827,3 +827,33 @@ The app ships with a text-only exercise library that the lifting screens can pic
 - Create and edit screens call the write API with the input and show `ExerciseInputError` messages as they are. The edit screen must be hidden for seeded rows (`source !== 'custom'`).
 - "Delete" is an archive action with a confirmation that says history is kept. An archived exercise in a past workout shows its name with an "archived" label.
 - Pickers use `listExercises` or `searchExercises` only. A "show archived" list, if ever wanted, needs a new read function.
+
+## Ticket: workout templates
+
+A template is a named, ordered list of exercises, each with a target number of sets. This ticket adds the data and write API only (no UI).
+
+### Schema: migration 0003
+
+- `workout_templates` (`id` `tpl-` + 32 hex, `name`, `created_at`, `updated_at`), STRICT. `name` is CHECKed to 1 to 80 characters.
+- `workout_template_exercises` (`template_id`, `position`, `exercise_id`, `target_sets`), STRICT. Primary key `(template_id, position)`. `position` is CHECKed to 0 to 49, which also caps the list at 50. `target_sets` is CHECKed to 1 to 20. `UNIQUE (template_id, exercise_id)` keeps an exercise from appearing twice. `template_id` cascades on delete; `exercise_id` references `exercises(id)` with no cascade.
+- The app connection does not enable SQLite foreign keys, so `deleteTemplate` deletes the list rows itself, in the same transaction, and does not rely on the cascade.
+- One migration, one transaction (the migration runner). Migrations 0001 and 0002 are unchanged.
+
+### Limits and rules (`src/workouts/templates.ts`)
+
+- Name: trimmed, 1 to 80 characters (code points). Empty or non-text names are refused.
+- A list has at most 50 exercises. Target sets are whole numbers from 1 to 20. The same exercise may not appear twice.
+- Every exercise must exist in `exercises` when it is added. Archived exercises are allowed.
+- An empty list is allowed (a template can be cleared and refilled).
+- `setTemplateExercises` replaces the whole list in one transaction. If anything is wrong, the old list stays.
+- `getTemplate` returns each exercise with its current name and `archived` flag. An archived exercise is still listed, never removed.
+
+### Deleting a template never touches logged workouts
+
+- `deleteTemplate` hard-deletes the template and its list, because templates are not history. It does not change `exercises`.
+- Workouts logged from a template must keep their own copy of the exercise list and target sets, so that deleting or editing the template never changes history. That copy is made when the workout is created, in the workout ticket that adds `workouts`, `workout_exercises` and `sets`. The rule is recorded here so that ticket follows it.
+
+### Tests
+
+- `src/__tests__/workouts-templates.test.ts`: create and validate, rename, the 50-exercise and duplicate limits, replacing and reordering, archived exercises, delete, and the database CHECK and UNIQUE constraints.
+- `src/__tests__/workouts-migration.test.ts`: a fresh database, an upgrade from version 2 that leaves the library unchanged, and a failed migration that rolls back.
