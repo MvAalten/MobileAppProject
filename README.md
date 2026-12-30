@@ -26,6 +26,8 @@ Needs Node, Python 3.12+ and GNU make. On Windows, install make with
 | `make release-manifest` | Fail if release builds could get network permissions; see [No network in release builds](#no-network-in-release-builds) |
 | `make op-sqlite` | Fail unless op-sqlite is pinned and built with SQLCipher only; see [Encrypted database](#encrypted-database) |
 | `make doctor` | `expo-doctor` |
+| `make refdata-exercises-download` | Download free-exercise-db once (needs network). Checked against the pinned SHA-256 in `tools/refdata/exercises/source.py`; writes `tools/refdata/exercises/raw/` |
+| `make refdata-exercises` | Rebuild `src/exercises/exercise-seed.json` from the committed raw files (offline). `make test-py` fails if it is stale |
 
 No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm run check:op-sqlite`, `npm test` (Jest), `npm run test:deps`, `npm run test:release-manifest`, `npm run test:op-sqlite`, `npm run test:release-smoke`, `npm run test:platform-guard`, etc. `npm run check` runs lint, typecheck, Jest, the script tests, the deps guard, the release-manifest guard and the op-sqlite guard, but not the Python tests (use `make check` for those).
 
