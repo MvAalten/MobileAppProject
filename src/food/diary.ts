@@ -148,7 +148,7 @@ export function isCalendarDay(value: unknown): value is string {
   return date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
 }
 
-function checkDay(value: unknown): string {
+export function checkDay(value: unknown): string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) {
     throw new DiaryInputError('Day must be a date in the form YYYY-MM-DD.');
   }
@@ -158,7 +158,7 @@ function checkDay(value: unknown): string {
   return value;
 }
 
-function checkGrams(value: unknown): number {
+export function checkGrams(value: unknown): number {
   if (typeof value !== 'number' || !Number.isFinite(value)) {
     throw new DiaryInputError('Grams must be a finite number.');
   }
@@ -174,7 +174,7 @@ function checkGrams(value: unknown): number {
 }
 
 /** A portion label, trimmed; empty means none (NULL). Refused if not text, too long or with NUL. */
-function checkPortionLabel(value: unknown): string | null {
+export function checkPortionLabel(value: unknown): string | null {
   if (value === undefined || value === null) return null;
   if (typeof value !== 'string') throw new DiaryInputError('Portion label must be text.');
   if (value.includes('\u0000')) throw new DiaryInputError('Portion label must not contain NUL characters.');
@@ -192,7 +192,7 @@ function checkFoodSource(value: unknown): FoodSource {
   throw new DiaryInputError('Food source is not known.');
 }
 
-function checkFoodId(value: unknown): string {
+export function checkFoodId(value: unknown): string {
   if (typeof value !== 'string' || value.trim() === '') throw new DiaryInputError('Food id must be text.');
   return value;
 }
@@ -214,7 +214,7 @@ function nowOr(options: { now?: string }): string {
 
 // ---- foods ---------------------------------------------------------------------------------------
 
-type FoodState = {
+export type FoodState = {
   name: string;
   archived: boolean;
   /** Per 100 g; null when the food does not give it. */
@@ -222,7 +222,7 @@ type FoodState = {
 };
 
 /** Reads one food from its source table. A switch so that a later source adds one case. */
-async function readFood(sql: Reader, source: FoodSource, foodId: string): Promise<FoodState | null> {
+export async function readFood(sql: Reader, source: FoodSource, foodId: string): Promise<FoodState | null> {
   switch (source) {
     case 'custom': {
       const result = await sql.execute(
@@ -269,13 +269,29 @@ export async function logFood(sql: Sql, input: LogFoodInput, options: DiaryOptio
     const food = await readFood(tx, source, foodId);
     if (!food) throw new DiaryFoodUnavailableError(foodId, 'missing');
     if (food.archived) throw new DiaryFoodUnavailableError(food.name, 'archived');
-    await tx.execute(
-      `INSERT INTO food_diary_entries (id, day, food_id, food_source, grams, portion_label, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-      [id, day, foodId, source, grams, portionLabel, now],
-    );
+    await insertEntry(tx, { id, day, foodId, source, grams, portionLabel, createdAt: now });
   });
   return id;
+}
+
+/** One new diary row, already checked. Shared by `logFood` and the meal presets (`src/food/presets.ts`). */
+export type NewEntryRow = {
+  id: string;
+  day: string;
+  foodId: string;
+  source: FoodSource;
+  grams: number;
+  portionLabel: string | null;
+  createdAt: string;
+};
+
+/** Writes one diary row. The caller checks the day, grams, label and food first, inside its transaction. */
+export async function insertEntry(sql: Pick<Database['connection'], 'execute'>, row: NewEntryRow): Promise<void> {
+  await sql.execute(
+    `INSERT INTO food_diary_entries (id, day, food_id, food_source, grams, portion_label, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    [row.id, row.day, row.foodId, row.source, row.grams, row.portionLabel, row.createdAt],
+  );
 }
 
 /**

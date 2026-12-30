@@ -11,6 +11,7 @@ import { workoutLogging } from './0004-workout-logging';
 import { supersetGroup } from './0005-superset-group';
 import { customFoods } from './0006-custom-foods';
 import { foodDiary } from './0007-food-diary';
+import { mealPresets } from './0008-meal-presets';
 import type { Migration } from './types';
 
 export type { Migration } from './types';
@@ -23,6 +24,7 @@ export const MIGRATIONS: readonly Migration[] = [
   supersetGroup,
   customFoods,
   foodDiary,
+  mealPresets,
 ];
 
 /** The schema version this app writes: the version of the last migration. */

@@ -134,13 +134,13 @@ describe("Settings screen (native)", () => {
     await render(<SettingsScreen />);
     expect(
       await screen.findByText(
-        "Storage: encrypted (SQLCipher 4.21.0 community) · schema v7",
+        "Storage: encrypted (SQLCipher 4.21.0 community) · schema v8",
       ),
     ).toBeOnTheScreen();
     expect(screen.getByTestId("storage-status")).toHaveTextContent(
-      "Storage: encrypted (SQLCipher 4.21.0 community) · schema v7",
+      "Storage: encrypted (SQLCipher 4.21.0 community) · schema v8",
     );
-    expect(mockFiles).toEqual(new Set(["fitness.db.pre-v7.bak"]));
+    expect(mockFiles).toEqual(new Set(["fitness.db.pre-v8.bak"]));
     expect(conn.close).not.toHaveBeenCalled();
   });
 
@@ -217,7 +217,7 @@ describe("Settings screen (native)", () => {
     await render(<SettingsScreen />);
     expect(
       await screen.findByText(
-        "Storage: database is from a newer app version (schema v9; this app supports up to v7). Update the app to open it. The file was left unchanged.",
+        "Storage: database is from a newer app version (schema v9; this app supports up to v8). Update the app to open it. The file was left unchanged.",
       ),
     ).toBeOnTheScreen();
     expect(conn.transaction).not.toHaveBeenCalled();
@@ -235,7 +235,7 @@ describe("Settings screen (native)", () => {
         "Storage: update failed - Could not update fitness.db to schema v1 (app_meta). That step was rolled back, so the database is at schema v0. The backup from before the update was kept.",
       ),
     ).toBeOnTheScreen();
-    expect(mockFiles).toEqual(new Set(["fitness.db.pre-v7.bak"]));
+    expect(mockFiles).toEqual(new Set(["fitness.db.pre-v8.bak"]));
     expect(JSON.stringify(screen.toJSON())).not.toMatch(/x'|[0-9a-f]{64}/);
   });
 
