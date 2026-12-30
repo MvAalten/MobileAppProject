@@ -8,7 +8,7 @@
  * Write: only 'kg' or 'lbs' is accepted. Anything else throws `WorkoutInputError` and writes nothing.
  */
 import type { Database } from '@/db';
-import { WorkoutInputError } from './logging';
+import { WorkoutInputError } from './errors';
 import { WEIGHT_UNITS, type WeightUnit } from './units';
 
 type Sql = Pick<Database['connection'], 'execute'>;

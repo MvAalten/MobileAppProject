@@ -1104,7 +1104,7 @@ The defaults are a table (`REST_DEFAULT_SECONDS`). The caller may override them 
 
 - Every weight is stored in kg in `weight_kg`. Nothing in the database changes for this ticket: no migration, no new column.
 - The unit the user typed is kept per set in `entered_unit`, with the value in `entered_weight`. A set logged in lbs keeps `lbs` as its entered unit, even though its stored value is kg.
-- A value entered in lbs is stored in kg. The conversion is `toKilograms` (`src/workouts/units.ts`, re-exported by `logging.ts`), with 1 lb = 0.45359237 kg, rounded to 0.01 kg. `storedKgFromEntered` calls that same function, so the entry path and the logging path can never disagree.
+- A value entered in lbs is stored in kg. The conversion is `toKilograms` (`src/workouts/units.ts`, re-exported by `logging.ts`), with 1 lb = 0.45359237 kg, rounded to 0.01 kg. A positive weight never rounds down to 0: it stores as 0.01 kg at least. Display uses `displayWeight`, which rounds to 2 decimals and never changes what is stored.
 
 ### Display preference
 
@@ -1120,7 +1120,7 @@ The defaults are a table (`REST_DEFAULT_SECONDS`). The caller may override them 
 
 ### Device-local preference
 
-- The preference is stored in `app_meta` under the key `weight_unit` (`src/workouts/units-preference.ts`). It is device-local and is not synced. (An encrypted backup of the whole database may include it, like any other `app_meta` row.)
+- The preference is stored in `app_meta` under the key `weight_unit` (`src/workouts/units-preference.ts`). It is not synced between devices. It is included in encrypted whole-database backups and is restored with them, so a restore onto another phone carries the unit over.
 - A missing row, or any stored value other than `kg` or `lbs`, reads as `kg`. Nothing is rewritten on read.
 - Setting any other value throws `WorkoutInputError` and writes nothing.
 

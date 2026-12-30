@@ -47,14 +47,6 @@ export function toKilograms(entered: number, unit: WeightUnit): number {
 }
 
 /**
- * The weight in kg to store for a value typed in `unit`. Same function as `toKilograms`, so the
- * entry screen and the logging code can never disagree about the stored value.
- */
-export function storedKgFromEntered(entered: number, unit: WeightUnit): number {
-  return toKilograms(entered, unit);
-}
-
-/**
  * The number to show for a stored kg value in the chosen unit. kg is shown as stored (2 decimals at
  * most). lbs are converted with `kgToLbs`. No plate rounding is applied.
  */

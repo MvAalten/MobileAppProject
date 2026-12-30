@@ -1,7 +1,7 @@
 import { MIGRATIONS } from '@/db/migrations';
 import { EXERCISE_SEED } from '@/exercises/seed';
 import { addExerciseToWorkout, getWorkout, logSet, startWorkout, toKilograms, WorkoutInputError } from '@/workouts/logging';
-import { displayWeight, kgToLbs, lbsToKg, LB_IN_KG, storedKgFromEntered } from '@/workouts/units';
+import { displayWeight, kgToLbs, lbsToKg, LB_IN_KG } from '@/workouts/units';
 import {
   getWeightUnitPreference,
   setWeightUnitPreference,
@@ -107,13 +107,6 @@ describe('unit conversion helpers', () => {
     expect(displayWeight(2.5, 'lbs')).toBe(5.51);
   });
 
-  it('storedKgFromEntered matches toKilograms for lbs and kg input', () => {
-    for (const entered of [0, 0.01, 1, 2.2, 45, 100, 220.46, 1000]) {
-      expect(storedKgFromEntered(entered, 'lbs')).toBe(toKilograms(entered, 'lbs'));
-      expect(storedKgFromEntered(entered, 'kg')).toBe(toKilograms(entered, 'kg'));
-    }
-    expect(storedKgFromEntered(220.46, 'lbs')).toBe(100);
-  });
 });
 
 describe('switching the preference never changes stored sets', () => {
