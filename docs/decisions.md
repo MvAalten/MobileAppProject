@@ -1287,3 +1287,45 @@ Data and API only, no screen. The user logs a food on a day in grams. Code: `src
 - `foods-diary.test.ts`: logging (scaling, NULL, sums, calendar day, grams bounds and decimals, archived and missing food, portion label), list order and display rounding, update and delete (one entry only, the food stays), copy (order, source unchanged, refusal writes nothing), calorie goal (bounds, clear, storage key), day status with unknown totals, and no food-delete export.
 - `foods-diary-migration.test.ts`: fresh install (columns, STRICT, index, CHECKs), upgrade from version 6 with foods and app_meta unchanged, rollback on a failing statement.
 - `foods-diary-device-free.test.ts`: the module loads with `@/platform` mocked to throw.
+
+## Ticket: meal presets
+
+Data and API only, no screen. A meal preset is a named list of foods that the user logs to a day in one tap. Code: `src/food/presets.ts`. Schema: migration 0008.
+
+### Schema: migration 0008
+
+- `meal_presets` (STRICT): `id` TEXT primary key (`mp-` plus 32 hex); `name` TEXT with `length(name)` between 1 and 80; `archived` INTEGER 0 or 1, default 0; `created_at` and `updated_at` TEXT.
+- `meal_preset_items` (STRICT): `id` TEXT primary key (`mpi-` plus 32 hex); `preset_id` TEXT; `position` INTEGER from 0 to 49; `food_id` TEXT; `food_source` TEXT with `IN ('custom')`; `grams` REAL with `> 0 AND <= 5000`; `portion_label` TEXT NULL with at most 40 characters; `UNIQUE (preset_id, position)`.
+- No foreign keys, as for the diary: the app does not enable them, and neither a food nor a preset row is ever deleted.
+- Migrations 0001 to 0007 are unchanged.
+
+### Rules
+
+- Name: trimmed, 1 to 80 characters, no NUL. Empty after trimming is refused.
+- Items: 1 to 50 per preset. Each item is `{ foodId, grams, portionLabel? }`. Grams and portion label use the diary's rules (`checkGrams`, `checkPortionLabel`, exported from `diary.ts` and reused here, not copied). A refused item names its position (`Item 3: ...`).
+- Foods: every item must be a custom food that exists and is not archived. This is checked when a preset is created, when its items are replaced, and when it is logged. An archived or missing food refuses the whole change and names the food (for a missing one, its id). Nothing is written.
+- Replacing items (`setPresetItems`) deletes the old list and writes the new one in one transaction, with positions 0 to n-1. A refused list keeps the old items. The name is not changed.
+- Renaming (`renamePreset`) changes only the name and `updated_at`.
+- Unknown preset id: `MealPresetNotFoundError`, naming the id, for every change.
+- Ordering in `listPresets`: by name, case-insensitive, then id. This matches the custom food list.
+
+### Archive is the only removal
+
+- There is no delete function (a test checks the exports). `archivePreset` hides a preset from `listPresets` by default. `unarchivePreset` shows it again.
+- An archived preset cannot be logged (`MealPresetArchivedError`, nothing written). It can still be renamed and have its items replaced.
+
+### Logging a preset
+
+- `logPreset(sql, presetId, day, options)` writes one diary entry per item, in item order, with the item's food, grams and portion label. It is one transaction.
+- The entries are written through the same insert rules as `logFood` (the shared `insertEntry` in `diary.ts`) and the same day rule: the day must be a real calendar date.
+- It appends. Entries already on the day are kept, and the new ones come after them, as with `copyDay`.
+- Logging the same preset twice writes the entries twice. Nothing is deduplicated; that is the intended behaviour, and a test documents it.
+- Every food is checked before the first entry is written. An archived or missing food refuses the whole log, names the food, and writes nothing.
+- Logging does not change the preset: its name, items and `updated_at` stay the same. Later edits to the preset do not change entries already logged, because an entry is a copy of the item's food, grams and label at logging time.
+- Returns the number of entries written.
+
+### Tests
+
+- `foods-presets.test.ts`: create and read back in order, name and item bounds, grams and label refusals, an archived food in the list (refused, nothing written), archiving a food later (log refused with the food named), entries in item order with appending to a day that already has entries, logging twice doubles the entries, rename and replace change only what they name, a refused replace keeps the old items, archive hides and blocks logging, unknown ids, and no delete export.
+- `foods-presets-migration.test.ts`: fresh install (columns, STRICT, CHECKs, the position key), upgrade from version 7 with foods, diary entries and app_meta unchanged, rollback on a failing statement.
+- `foods-presets-device-free.test.ts`: the module loads with `@/platform` mocked to throw.
