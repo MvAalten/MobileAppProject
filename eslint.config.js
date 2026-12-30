@@ -24,7 +24,7 @@ const DEVICE_MODULES = [
  * the platform interface may import them, like the device modules above. `modules/pbkdf2` is
  * the app lock's PBKDF2 (used by `src/platform/crypto.device.ts`).
  */
-const LOCAL_DEVICE_MODULES = ['pbkdf2'];
+const LOCAL_DEVICE_MODULES = ['pbkdf2', 'backup-argon2'];
 
 /** Matches `modules/pbkdf2` at the start or after any `/`, such as `../../modules/pbkdf2/index`. */
 const LOCAL_MODULE_SOURCE = `(^|.*\\x2F)modules\\x2F(${LOCAL_DEVICE_MODULES.join('|')})(\\x2F|$)`;

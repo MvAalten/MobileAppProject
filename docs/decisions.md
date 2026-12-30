@@ -649,3 +649,85 @@ Emulator `fitness_api36` (Pixel 7 AVD, Android 16 / API 36, x86_64, AOSP image w
 - `lock-platform-backend.test.ts`: `defaultAppLock` uses the `app-lock` service, a salt from `deviceCrypto` and its PBKDF2, and a fingerprint prompt without the device credential.
 - `app-lock-gate.test.tsx` and `app-lock-settings.test.tsx`: the screens with a real `createAppLock` on the fake backend: cold-start lock with no app mounted, loading and error screens, wrong PIN and wait, wait after a restart, background lock at 30 s and not at 29.999 s with the app hidden underneath, fingerprint auto-prompt, cancel and retry; Settings turn on (twice, mismatch, cancel, max 8 digits), turn off with wrong and right PIN, the wait in Settings, change PIN, fingerprint switch on/off/cancelled, not-enrolled and no-hardware.
 - Not tested in Jest: the Kotlin module and the real prompt (emulator only).
+## Ticket: encrypted export
+
+Format: [docs/backup-format.md](backup-format.md). Code: `src/backup/`, `src/components/export-backup.tsx`, `modules/backup-argon2/`, `scripts/inspect-backup.js`.
+
+### Format
+
+- **One binary file: header, AES-256-GCM ciphertext, 16-byte tag.** The header holds magic `\x89FITBAK\n`, format version, header length, payload type, KDF id and Argon2 settings, salt, AEAD id, nonce, schema version (`PRAGMA user_version`), creation time, ciphertext length, key check, app version and a SHA-256 checksum. All big-endian, no alignment. Alternative: JSON header plus Base64 body. Rejected: a binary header has one exact byte form, which the checksum and the GCM additional data need.
+- **The whole header, checksum included, is the GCM additional data.** A changed header byte is caught by the checksum, and a changed header with a recomputed checksum is caught by GCM.
+- **The checksum is checked before the KDF, the format version before the checksum.** A damaged or foreign file is refused without the passphrase and without the slow KDF. A newer format may lay the header out differently, so its version is read first and the message says "update the app first".
+- **Key check = bytes 32–47 of a 48-byte Argon2id output; the AES key is bytes 0–31.** It tells "wrong passphrase" apart from "damaged file", which the import flow needs. Guessing against it costs one Argon2id run, the same as guessing against the GCM tag. Alternative: HKDF from a 32-byte output. Rejected: one more primitive for the same result.
+- **Unknown ids, lengths or payload types are `corrupt-header` within version 1.** New algorithms or payloads need a new format version, so a version 1 reader never has to guess.
+- **KDF bounds for readers: memory 19–256 MiB, 1–10 passes, 1–4 lanes; the writer checks the same bounds.** The lower bound stops a crafted file with weak settings, the upper bound stops a file that makes the phone allocate gigabytes. Tested in `backup-format.test.ts` and `inspect-backup.test.js`.
+- **The passphrase is NFC-normalised, then UTF-8.** Precomposed and combining accents give the same key on every keyboard. At least 12 characters (code points), at most 1024.
+- **App version is printable ASCII, 1–64 bytes**, so the reader needs no UTF-8 decoder (Hermes' `TextDecoder` options were not checked).
+- **u64 fields (creation time, ciphertext length) are written as two u32**, so no BigInt is needed; values above 2^53 are refused.
+
+### Payload: no plaintext on disk
+
+- **Payload = random 32-byte inner key + a SQLCipher 4 copy of `fitness.db` encrypted with that key.** The copy is made on the shared connection (`getDatabase()`): `ATTACH DATABASE ? AS backup_export KEY ?` with `x'<hex>'` (bound parameters), `SELECT sqlcipher_export('backup_export')`, `PRAGMA backup_export.user_version = N`, `DETACH`. Then the file is read into memory and deleted with its `-journal`, `-wal` and `-shm` names, in a `finally`. No second op-sqlite object is opened, as the release-crash rule requires.
+- **The temp file lives in the app's private cache folder and is never plaintext**: its key only exists in memory. A file left by a killed export is unreadable and is deleted at the start of the next export (`backup-export-*` names only).
+- **SQLite's own temp files stay in memory**: op-sqlite builds SQLCipher with `SQLITE_TEMP_STORE=3`, so `sqlcipher_export` writes no temp files. No `PRAGMA temp_store` change was needed.
+- **A sanity check refuses a copy that starts with `SQLite format 3`** or is not a whole number of 4096-byte pages.
+- **The inner layer is kept on import too**: the payload can go to a temp file in the same form and be attached with the inner key, so import also never writes plaintext. Alternative: plaintext SQLite bytes as the payload (`VACUUM INTO` or an unencrypted ATTACH). Rejected: that needs a plaintext file on disk for a moment, on both export and import.
+- **The whole database is held in memory** (copy, ciphertext, file: about three times its size). Fine for a personal fitness database; streaming would need chunked AES-GCM and is left until a database gets large.
+
+### Argon2id library: native, vendored reference C code
+
+- **Measured on the emulator (`fitness_api36`, x86_64, Android 16), release build, with a temporary benchmark that was removed again:**
+
+  | Implementation | Setting | Time |
+  | --- | --- | --- |
+  | `@noble/hashes` 2.5.1 `argon2id` (pure JS, MIT) on Hermes | 8 MiB, t=1 | 659 ms |
+  | same | 16 MiB, t=1 | 1297 ms |
+  | same, extrapolated (time is linear in memory × passes) | 64 MiB, t=3 | about 15.6 s, with the JS thread blocked |
+  | vendored Argon2 reference C (`ref.c`, `-O3`) via JNI | 64 MiB, t=3 | 233, 200, 201 ms (3 runs) |
+  | same, inside a real export (logcat `BackupArgon2`) | 64 MiB, t=3 | 362 ms |
+
+  Both gave the same bytes as Node's `crypto.argon2Sync` for the same input. On a phone's ARM cores both would be several times slower; pure JS would then take close to a minute with a frozen UI. So **native**.
+- **Why vendored C and not a published native library.** `react-native-argon2` 4.0.0 (MIT) is an old-architecture bridge module whose salt is a JS string and which pulls a prebuilt `.so` (Argon2kt) from Maven. `react-native-quick-crypto` 1.1.12 (MIT) needs `react-native-nitro-modules` and brings all of OpenSSL's API to JS. A Kotlin implementation (Bouncy Castle) keeps the 64 MiB in the Java heap and would need an 8 MB jar. The reference C code is the code behind libargon2, `argon2-cffi` and `node-argon2`; it is small (about 25 KB per ABI), needs no dependency and compiles from source in our build.
+- **Source of the C files:** the `argon2/` folder of the `argon2` npm package 0.45.3 (MIT; it pins `P-H-C/phc-winner-argon2` as a git submodule), fetched with `npm pack` into a scratch folder. Only `ref.c` and the files it needs; the SSE/AVX variant, CLI, tests and build files were left out. Not compared byte for byte with an upstream tarball. Instead the output is cross-checked: the emulator-made fixture decrypts with Node's OpenSSL Argon2id, and a desktop build of the same files matched `argon2Sync`. File hashes are in `modules/backup-argon2/vendor/argon2/README.md`.
+- **Local Expo module `modules/backup-argon2`**, autolinked from `modules/` (Expo's default `nativeModulesDir`), so `make deps` (npm packages only) has nothing new to check: no npm or Maven dependency was added. License: CC0 1.0 / Apache-2.0, both open source. No network code.
+- **`ARGON2_NO_THREADS` is not set**; with parallelism 1 no thread is started. `thread.c` stays so that a backup with 2–4 lanes can still be read.
+- **Defaults stay at 64 MiB, t=3, p=1** (RFC 9106's second recommended option, one lane), although the emulator needs only 0.2–0.4 s. The emulator runs x86_64 code on a desktop CPU; a low-end ARM phone running the portable `ref.c` is expected to be several times slower, and nothing has been measured on a real phone yet. The header stores the settings, so raising them later changes no format. Follow-up: measure on a real low-end phone and raise t (or memory) to about 1–2 s there.
+
+### AES-GCM, SHA-256 and random bytes: expo-crypto
+
+- **`expo-crypto` 58.0.9 (MIT, already a dependency)**: `AESEncryptionKey.import`, `aesEncryptAsync` with `nonce: { bytes }`, `tagLength: 16` and `additionalData`, `AESSealedData.fromParts` for decryption (Android: `javax.crypto` `AES/GCM/NoPadding`), `digest(SHA-256)` and `getRandomBytesAsync` (`SecureRandom`). The nonce and salt come from our own random call, so the header can be written before encryption. That the output is standard GCM is shown by Node decrypting the emulator file.
+- **All device calls are in `src/backup/native.ts`** (expo-crypto, expo-file-system, expo-constants, the Argon2 module), with `native.web.ts` rejecting everything and `isBackupAvailable = false`. When `feat/platform-interface` merges, this file moves into `src/platform/` as one piece. The rest of `src/backup/` gets the primitives through a `BackupCrypto` object, so Jest runs the real format code on Node's crypto (`src/__tests__/helpers/node-backup-crypto.ts`).
+
+### Saving the file
+
+- **Folder picker, then write**: `Directory.pickDirectoryAsync()` (Storage Access Framework), `createFile(name, 'application/octet-stream')`, `write(bytes)`. No storage permission is needed. If the write fails, the half-written file is deleted. Cancelling the picker (`ERR_PICKER_CANCELLED`) returns to the form with "nothing was saved".
+- **The folder is picked first**, before the copy and the KDF, so a cancelled picker costs nothing.
+- **expo-file-system keeps a persisted read/write grant on the picked folder** (`takePersistableUriPermission`). Not removed: a later "export to the same folder" can use it, and the user can revoke it in Android settings.
+- **File name `fitness-backup-YYYYMMDD-HHMMSS.fbak`** in local time. The provider adds " (1)" if the name exists; the success message shows the final name.
+
+### UI
+
+- **Settings shows an "Export backup" button that opens an inline form**, instead of a new route. A new file in `src/app/` would become a tab. Two hidden fields (`secureTextEntry`, no autocorrect, `autoComplete="off"`), the strength hint, the mismatch message, Cancel and "Choose folder and export". During the export a spinner and the stage ("Copying the database…", "Deriving the key…", "Encrypting…", "Saving the file…"); then the saved name, folder and size, or "Export failed: …".
+- **Strength hint** (`src/backup/passphrase.ts`): length × log2(character classes), capped by the number of distinct characters. Under 12 characters "Too short" blocks the export; below 60 bits "Weak", below 80 "Fair", else "Strong". Weak but long-enough passphrases are allowed. A rough estimate, not zxcvbn (which would add 800 KB of word lists).
+- **The passphrase is cleared after a successful export or Cancel**, and kept after a cancelled picker or an error, so the user can retry.
+- **One export at a time** (module flag), on top of the button being replaced by the progress view.
+
+### Tests
+
+- Jest: `backup-format.test.ts` (header round-trip and exact bytes, encrypt/decrypt, NFC, tamper detection for every header byte, a recomputed checksum, ciphertext and tag bits, wrong passphrase, truncation at many lengths, trailing data, bad magic, unknown versions, unknown ids, KDF bounds on write and read, no KDF before passphrase-free checks), `backup-export.test.ts` (snapshot SQL order, raw key, temp files deleted on success and failure, leftovers, the export flow with a fake picker), `backup-passphrase.test.ts`, `export-backup.test.tsx` (form, hint, progress, success, cancel, error), Settings tests (button on native, "not available" on web) and `backup-fixture.test.ts` (the app reader opens the emulator file; a file from the app writer passes `inspect-backup.js`).
+- node:test: `scripts/inspect-backup.test.js` (`make test-inspect-backup`, in `make check` and `npm run check`): the emulator fixture, tamper cases, payload checks (wrong inner key, damaged page, plaintext payload, user_version mismatch) and the CLI.
+- **The fixture `scripts/fixtures/backup-v1-emulator.fbak` (28.8 KB) was exported by the release build on the emulator** from a database with a temporary 200-row table `export_test` (seeded by the temporary benchmark build). Passphrase: `emulator test passphrase 2026`, a test value. It pins the format: a change that breaks reading old files fails the tests.
+
+### Emulator check (release build, `fitness_api36`)
+
+- Export through Settings → Documents/Backups → "Use this folder" → Allow: "Backup saved as fitness-backup-20261229-211104.fbak in Backups (28 KB)". Pulled with `adb pull`, `inspect-backup.js` reported format 1, app 1.0.0, schema 0, Argon2id 64 MiB/t=3/p=1, 7 SQLCipher pages with valid HMACs, `integrity_check` ok, `export_test: 200 rows`; a wrong passphrase gave `wrong-passphrase`.
+- After the export, `cache/` (as root) held only `oat_primary/`; no `backup-export-*` file anywhere in the app's storage; `grep -r plaintext-marker` (a string in every seeded row) found nothing in the app's storage or the backup folder.
+- Screen recording frames show the "Deriving the key…", "Encrypting…" and "Saving the file…" progress states.
+- The run above used the release build with the temporary benchmark and seed button. The final build (without them) was checked the same way: on a fresh install (empty database) the export gave a 4273-byte file (1 SQLCipher page, `integrity_check` ok, 0 tables), Argon2id took 318 ms, again no temp file was left, and `make release-smoke` passed 20/20 launches.
+- The emulator was shared with another ticket's agent, which reinstalled the app between lock blocks; each check above therefore ran as one script inside one `flock -o` block (install, export through the picker, pull, root listing).
+
+### Not done
+
+- iOS: the module has no iOS target yet (`expo-module.config.json` lists Android only); the same C files would compile there.
+- Import (separate ticket): `decryptBackup` and `parseBackup` already return the error codes the import flow needs.
+- Real-phone KDF timing, see above.

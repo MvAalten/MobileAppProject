@@ -2,6 +2,7 @@ import { ScrollView, StyleSheet } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppLockSettings } from '@/components/app-lock-settings';
+import { ExportBackupSection } from '@/components/export-backup';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -21,6 +22,7 @@ export default function SettingsScreen() {
             Start screen, units and encrypted backups — coming soon.
           </ThemedText>
           <AppLockSettings />
+          <ExportBackupSection />
           <ThemedText type="small" themeColor="textSecondary" testID="storage-status">
             {formatStorageStatus(status)}
           </ThemedText>

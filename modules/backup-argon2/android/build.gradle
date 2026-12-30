@@ -1,0 +1,27 @@
+// Local Expo module: Argon2id for the encrypted backup (see ../README.md).
+plugins {
+  id 'com.android.library'
+  id 'expo-module-gradle-plugin'
+}
+
+group = 'com.mvaalten.healthapp'
+version = '1.0.0'
+
+android {
+  namespace "expo.modules.backupargon2"
+  defaultConfig {
+    versionCode 1
+    versionName "1.0.0"
+    externalNativeBuild {
+      cmake {
+        // No C++ code, so no C++ runtime library in the APK.
+        arguments "-DANDROID_STL=none"
+      }
+    }
+  }
+  externalNativeBuild {
+    cmake {
+      path "CMakeLists.txt"
+    }
+  }
+}
