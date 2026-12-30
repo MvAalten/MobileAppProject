@@ -91,7 +91,7 @@ describe('records: values and the Epley formula', () => {
     sql.close();
   });
 
-  it('stored kg values are returned as stored (lbs are converted on entry, not here)', async () => {
+  it('stored kg values are returned as the stored kg (the lbs conversion happens on entry)', async () => {
     const sql = await openApp();
     await workoutWith(sql, EX_A, EARLY, EARLY, [{ setType: 'normal', reps: 5, weight: 225, unit: 'lbs' }]);
     const records = await getPersonalRecords(sql, EX_A);
@@ -299,6 +299,24 @@ describe('progress series', () => {
     expect(await getProgressSeries(sql, EX_B, { metric: 'volume' })).toEqual([
       { workoutId: expect.any(String), date: EARLY, value: 150 },
     ]);
+    sql.close();
+  });
+});
+
+describe('records: unfinished workouts and the since check', () => {
+  it('a set in a workout that is still open counts for records and the series', async () => {
+    const sql = await openApp();
+    await workoutWith(sql, EX_A, EARLY, EARLY, [KG(5, 100)]);
+    expect((await getPersonalRecords(sql, EX_A)).heaviest?.value).toBe(100);
+    expect((await getProgressSeries(sql, EX_A, { metric: 'topWeight' })).map((p) => p.value)).toEqual([100]);
+    sql.close();
+  });
+
+  it('refuses a since date that does not exist, such as 2026-02-31', async () => {
+    const sql = await openApp();
+    await expect(getProgressSeries(sql, EX_A, { metric: 'topWeight', since: '2026-02-31T10:00:00Z' })).rejects.toThrow(
+      WorkoutInputError,
+    );
     sql.close();
   });
 });

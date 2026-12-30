@@ -111,7 +111,10 @@ function parseSince(since: string): number {
     throw new WorkoutInputError('The since cut-off must be an ISO timestamp.');
   }
   const ms = new Date(since).getTime();
-  if (Number.isNaN(ms)) {
+  // Date rolls 2026-02-31 over to 2026-03-03, so check that the calendar date survives unchanged.
+  const [year, month, day] = since.slice(0, 10).split('-').map(Number) as [number, number, number];
+  const calendar = new Date(Date.UTC(year, month - 1, day));
+  if (Number.isNaN(ms) || calendar.getUTCMonth() !== month - 1 || calendar.getUTCDate() !== day) {
     throw new WorkoutInputError('The since cut-off must be an ISO timestamp.');
   }
   return ms;

@@ -979,7 +979,7 @@ A superset groups two or more consecutive exercise entries of one workout that a
 ## Ticket: PRs and progress
 
 Data and pure logic only (`src/workouts/records.ts`); no UI and no schema change. Nothing is stored:
-each call reads the sets again. Tests: `src/__tests__/workouts-records.test.ts`.
+each call reads the sets again. Tests: `src/__tests__/workouts-records.test.ts`. Sets in unfinished workouts count: a logged set is a logged set, so a record or a point can change while a workout is still open. `since` rejects a date that does not exist (such as 2026-02-31).
 
 ### Working sets
 
