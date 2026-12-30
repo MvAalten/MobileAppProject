@@ -906,3 +906,38 @@ A workout is a session on a date. It has ordered exercises, and each exercise ha
 
 - `src/__tests__/workouts-logging.test.ts`: each set type's required, optional and forbidden fields; reps, weight and duration bounds and the 2-decimal rule; the lbs conversion and the kept entered value; saving, updating and deleting one set without touching the others; the same exercise twice in one workout; an archived exercise still shown; an open workout listed and readable; the database CHECK and UNIQUE constraints; the note limit; the exports.
 - `src/__tests__/workouts-migration.test.ts`: migration 0004 on a fresh database, an upgrade from version 3 that leaves templates and the library unchanged, and a failed migration that rolls back.
+
+## Ticket: prefill last set
+
+When a set is started for an exercise, the app suggests the values from the last time that exercise was done, and offers "same as last time". This ticket adds the data queries and pure logic only (no UI): `src/workouts/history.ts`. No migration; it reads the workout tables from migration 0004 and writes through `logSet`'s validation.
+
+### Which workout is "the most recent"
+
+- The workout with the newest `started_at`. Ties go to `created_at`, then `id`.
+- The creation time of the exercise entry (`workout_exercises.created_at`) is never used. An old workout that gained the exercise later is not recent.
+- The workout being logged is never history: callers pass its id as `excludeWorkoutId`. `copyLastWorkoutSets` also always skips the entry's own workout.
+- `before` (an ISO timestamp, optional) limits history to workouts started strictly earlier. It is not needed by the UI yet.
+- Archived exercises have history like any other.
+
+### `getLastSetsForExercise`
+
+- Returns the sets of the most recent workout that has an entry for the exercise, in entry position then set position, with the stored values (kg, entered value and unit, duration). Empty if there is none.
+- Open and finished workouts both count. A workout with the exercise but no sets yet counts as the most recent one and gives an empty list. The spec says "contains that exercise", so this is kept literal; `prefillForNextSet` looks past such workouts.
+
+### `prefillForNextSet`
+
+- Only workouts with a `normal`, `failure` or `amrap` set for the exercise count. A newer workout with only warm-ups or other types is skipped.
+- Matching position: the set at `nextPosition` (0-based, the position the new set will take; defaults to 0) in the exercise's sets of that workout, counted across its entries in order. If there is no set at that index, the last set is taken.
+- The returned `setType` is the type of that historical set, so a type that is not in the history is never invented. The type may be a warm-up or a timed set when the history has one at that position.
+- Units: `enteredWeight` and `enteredUnit` are returned as stored. Nothing is converted.
+
+### `copyLastWorkoutSets` ("same as last time")
+
+- Copies the sets from the same source as `getLastSetsForExercise` into the given entry, appended in order. Each set goes through `validateSet`, the function `logSet` uses, and is written with the same insert (`appendValidatedSet`, exported from `logging.ts`). No rule is written twice.
+- One transaction: a refused set rolls back the whole copy and nothing is added. The error is the `WorkoutInputError` from `validateSet`.
+- Copied sets get `completed_at` = the call time (`now` option). Returns the number of sets copied (0 when there is no source).
+- Units are kept: the entered value and unit are copied, and kg is derived the same way as for a typed set.
+
+### Tests
+
+- `src/__tests__/workouts-history.test.ts`: no history (null, empty list, nothing copied); the newest workout wins over the newest exercise row; the current workout is excluded and an empty entry in it hides older history only when it is not excluded; `before`; archived exercises keep history; the sets are in position order; the suggestion takes the matching position, the last set past the end, and rejects a negative position; a newer workout with only warm-ups is skipped; the set type is the one in history; lbs stay lbs; copy adds the sets in order with the call time; copy keeps the units; copy is all-or-nothing (a stored row the database accepts but `validateSet` refuses); the source is never the entry's own workout.
