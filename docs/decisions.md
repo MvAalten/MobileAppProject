@@ -1061,3 +1061,39 @@ Copies a whole workout from a previous day into a new workout. Data and API only
 - Validation and insert are the same functions as `logSet` (`validateSet`, `appendValidatedSet`). The id helpers
   `newWorkoutId` and `newWorkoutExerciseId` are exported from `logging.ts` next to `newSetId`, so the copy uses the same
   id format.
+
+## Ticket: rest timer
+
+Pure state machine in `src/workouts/restTimer.ts`, with no UI, no schema change and no native module. Tests: `src/__tests__/workouts-rest-timer.test.ts`. The module imports no device module and reads no clock: every function takes `nowMs` (ms since epoch), so a wall-clock change only matters if the caller passes a different `nowMs`.
+
+### In memory only
+
+- The timer is not persisted. An app restart loses it. Persistence is not part of this ticket.
+- The UI (later) must keep the end instant (`endsAt`), not a counter that ticks down. A backgrounded app then catches up: on return, `remainingSeconds(state, Date.now())` is correct without any timer having run.
+
+### Bounds
+
+- `startRest`: a whole number of seconds from 5 to 1800. Anything else (4, 1801, 60.5, NaN) throws `RestTimerInputError`.
+- `extendRest(state, seconds, nowMs)`: adds a whole number from 1 to 600 seconds. A total above 1800 is refused. The extension counts from the original end, not from `nowMs`. A rest that has already finished at `nowMs` is refused, so the record never claims time that was not given.
+- `extendRest` refuses a skipped rest. `skipRest` is final.
+- `nowMs` must be a finite number, or the call throws `RestTimerInputError`.
+
+### Defaults
+
+| Set type | Default seconds |
+| --- | --- |
+| `warmup` | 60 |
+| `dropset` | 30 |
+| `bodyweight` | 90 |
+| `timed` | 60 |
+| `normal` | 120 |
+| `failure` | 180 |
+| `amrap` | 180 |
+
+The defaults are a table (`REST_DEFAULT_SECONDS`). The caller may override them with any value within the bounds. The set type names come from `SET_TYPES` in `logging.ts` (type import only).
+
+### Functions
+
+- `remainingSeconds`: whole seconds left, rounded up, never below 0.
+- `isFinished`: true when remaining is 0, including exactly at `endsAt`.
+- `skipRest`: returns a state with `skipped: true`, so remaining is 0 at every `nowMs`, even before `startedAt`. `endsAt` is not changed.
