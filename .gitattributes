@@ -1,0 +1,3 @@
+# Raw upstream files are pinned by SHA-256: keep their bytes exactly on every platform
+# (no CRLF conversion on Windows checkouts).
+tools/refdata/exercises/raw/** binary

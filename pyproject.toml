@@ -29,5 +29,5 @@ quote-style = "double"
 
 [tool.pytest.ini_options]
 testpaths = ["tools"]
-pythonpath = ["tools/refdata"]
+pythonpath = ["tools/refdata", "tools/refdata/exercises"]
 addopts = "-q"

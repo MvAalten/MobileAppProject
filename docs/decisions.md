@@ -771,3 +771,37 @@ The app (`src/barcode/gtin.ts`) and the reference-data build (`tools/refdata/gti
 ### Checks
 
 - No UI in this ticket, so no emulator run and no screenshot. The scanner screen will call `classifyBarcode` in phase 5.
+
+## Ticket: exercise library seed
+
+The app ships with a text-only exercise library that the lifting screens can pick from. Nothing is fetched at runtime.
+
+### Source and license (verified)
+
+- **Used: free-exercise-db** (https://github.com/yuhonas/free-exercise-db), pinned to commit `a304abf2afcf2d2e89db658431f2a1ae52b5ebf1`. Its `LICENSE` file, checked at that commit, is **The Unlicense**: "This is free and unencumbered software released into the public domain." The file is committed as `tools/refdata/exercises/raw/LICENSE` (SHA-256 `6b0382b1…`). The data file checked is `dist/exercises.json` (897 exercises, SHA-256 `92bc8e1d…`), committed as `tools/refdata/exercises/raw/free-exercise-db-exercises.json`.
+- **Attribution:** not required by the Unlicense. The attribution text we use is "Exercise names and instructions: free-exercise-db by yuhonas, public domain (Unlicense)". The seed file's `source` and `license` fields name the source and license; the full attribution line is only in this section. It is not yet shown in the app; an About/attribution screen is a later ticket.
+- **Startup cost (accepted):** the seed is a static import (about 860 KB of JSON), so it is parsed on every cold start, not only when the migration runs. Acceptable for now; if startup time matters, load it lazily inside the migration instead.
+- **wger: left out.** This ticket did not verify wger's data license, so its data is not used. A later ticket can add it after the license for the exercise text is checked and any share-alike or attribution duty is designed in.
+- **Images are not used** (text only, per the concept). The `images` field is dropped.
+
+### Build (`tools/refdata/exercises/`)
+
+- `source.py` pins the commit and the SHA-256 of each file. `download.py` (`make refdata-exercises-download`, needs network) downloads them once and refuses to write anything that does not match the pin. It is separate from the build.
+- `build_seed.py` (`make refdata-exercises`, offline) checks the committed raw files against the pins, validates every exercise and writes `src/exercises/exercise-seed.json`. It fails without writing if any row is bad. Validation: a unique non-empty `id`; non-empty `name`, `category` and `equipment`; at least one primary muscle; secondary muscles may be empty; `instructions` is a list of strings (blank steps are dropped; two exercises have none).
+- The build is deterministic. `tools/refdata/tests/test_exercises.py` fails if the committed seed differs from the build of the committed raw file, so `make check` catches a stale seed.
+- The seed file records `source`, `license` and `sourceCommit`. Source order is kept.
+
+### Schema: migration 0002
+
+- `exercises` (STRICT): `id` TEXT PK (the free-exercise-db id, for example `3_4_Sit-Up`), `name`, `category`, `primary_muscles` and `secondary_muscles` (JSON arrays of names), `equipment`, `instructions` (steps joined with newlines), `source`, `archived` INTEGER NOT NULL DEFAULT 0 with `CHECK (archived IN (0, 1))`, `created_at` (UTC ISO text).
+- **The seed runs inside migration 0002**, in the same transaction, through `insertExerciseSeed`. The insert is `INSERT OR IGNORE` keyed on `id`, so running it again adds nothing, and a row that exists is never changed. An archived row stays archived. Later library updates need a new step; that is out of scope here.
+- Read API (`src/exercises/library.ts`): `listExercises` (non-archived, by name), `searchExercises` (non-archived, name contains the text, ignoring case for ASCII; `%`, `_` and `\` are literal), `getExercise` (by id, archived or not, with an `archived` flag). Everything goes through the connection from `getDatabase()`; there is no device import.
+
+### Tests
+
+- Jest: `exercises-seed.test.ts` (seed shape; insert once; re-run adds nothing; archived row kept archived and not overwritten; archived must be 0 or 1), `exercises-migration.test.ts` (version and list validate; table and rows created on a v1 database; a failing seed insert rolls back the table and the version), `exercises-library.test.ts` (list, search, get). The SQL tests run on Node's built-in SQLite (`src/__tests__/helpers/memory-sql.ts`), not SQLCipher. The encrypted path is covered by the existing migration tests.
+- pytest: `test_exercises.py` (validator rules and error reporting, deterministic build, committed seed matches, pinned hashes checked, changed raw file refused).
+
+### Not done
+
+- No UI, no user exercises (the `source` column is there for them), no muscle or equipment filters, no wger data, no attribution screen.
