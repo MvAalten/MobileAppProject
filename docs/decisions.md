@@ -805,3 +805,25 @@ The app ships with a text-only exercise library that the lifting screens can pic
 ### Not done
 
 - No UI, no user exercises (the `source` column is there for them), no muscle or equipment filters, no wger data, no attribution screen.
+
+## Ticket: custom exercises with archive instead of delete
+
+### Archive, never delete
+
+- An exercise is never hard-deleted. "Delete" in the UI will call `archiveExercise`, which sets `archived = 1`. Workouts and sets keep pointing at the row, so history survives, and `getExercise` still returns it with `archived: true` so history can show it as archived.
+- Archived rows are hidden from pickers (`listExercises`, `searchExercises`). `unarchiveExercise` brings them back. Both work for seeded and custom rows.
+- `src/exercises/write.ts` has no delete, remove, drop or purge function. `exercises-custom.test.ts` checks the exports and fails if one appears.
+- No migration: the existing `exercises` table already has `source` and `archived`, so custom rows fit without a schema change. Migration 0002 is unchanged.
+
+### Custom rows
+
+- `createCustomExercise` validates and inserts with `source = 'custom'`, `archived = 0`, and returns the new id. `updateCustomExercise` changes only rows with `source = 'custom'`; a seeded row is refused with `ExerciseNotCustomError`. Neither touches `archived`.
+- Id: `custom-` plus 32 lower-case hex characters, from 16 bytes of the platform CSPRNG (`deviceCrypto.randomBytes`, via `@/platform`). Never `Math.random`. Seeded ids (for example `3_4_Sit-Up`) cannot collide with the prefix.
+- Validation: name trimmed, 1 to 80 characters; category must be one of the seed's categories; primary muscles 1 to 10 entries, secondary 0 to 10; muscle and equipment entries trimmed, lower-cased and at most 40 characters (seed vocabulary or free text); equipment non-empty; instructions optional, at most 4000 characters. Lengths count code points. Errors (`ExerciseInputError`) name the field, never the value.
+- Muscles and equipment are lower-cased because the seed vocabulary is lower-case, so a custom "Barbell" matches the picker's "barbell".
+
+### For the UI later
+
+- Create and edit screens call the write API with the input and show `ExerciseInputError` messages as they are. The edit screen must be hidden for seeded rows (`source !== 'custom'`).
+- "Delete" is an archive action with a confirmation that says history is kept. An archived exercise in a past workout shows its name with an "archived" label.
+- Pickers use `listExercises` or `searchExercises` only. A "show archived" list, if ever wanted, needs a new read function.
