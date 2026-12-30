@@ -18,7 +18,7 @@
 import { deviceCrypto } from '@/platform';
 import type { Database } from '@/db';
 import { ExerciseNotFoundError, type RandomBytes } from '@/exercises/write';
-import { WorkoutInputError } from './errors';
+import { WorkoutInputError, WorkoutNotFoundError } from './errors';
 import { toKilograms, WEIGHT_UNITS, type WeightUnit } from './units';
 
 type Sql = Pick<Database['connection'], 'execute' | 'transaction'>;
@@ -27,7 +27,7 @@ type Reader = Pick<Sql, 'execute'>;
 export const SET_TYPES = ['normal', 'warmup', 'dropset', 'failure', 'bodyweight', 'timed', 'amrap'] as const;
 export type SetType = (typeof SET_TYPES)[number];
 export { LB_IN_KG, toKilograms, WEIGHT_UNITS, type WeightUnit } from './units';
-export { WorkoutInputError } from './errors';
+export { WorkoutInputError, WorkoutNotFoundError } from './errors';
 
 export const WEIGHT_MAX = 1000;
 export const REPS_MAX = 1000;
@@ -39,13 +39,6 @@ export const WORKOUT_EXERCISE_ID_PREFIX = 'wrx-';
 export const SET_ID_PREFIX = 'wrs-';
 
 /** Thrown for input that breaks the rules; the message names the field, never the value. */
-
-export class WorkoutNotFoundError extends Error {
-  constructor(id: string) {
-    super(`No workout with id ${id}.`);
-    this.name = 'WorkoutNotFoundError';
-  }
-}
 
 export class WorkoutExerciseNotFoundError extends Error {
   constructor(id: string) {
