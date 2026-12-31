@@ -43,3 +43,6 @@ export { camera } from './camera.device';
 
 export type { DeviceCrypto } from './crypto';
 export { deviceCrypto } from './crypto.device';
+
+export type { Vibrator } from './vibration';
+export { vibration } from './vibration.device';

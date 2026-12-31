@@ -1098,6 +1098,42 @@ The defaults are a table (`REST_DEFAULT_SECONDS`). The caller may override them 
 - `isFinished`: true when remaining is 0, including exactly at `endsAt`.
 - `skipRest`: returns a state with `skipped: true`, so remaining is 0 at every `nowMs`, even before `startedAt`. `endsAt` is not changed.
 
+## Ticket: rest timer UI
+
+The screen part of the rest timer. The state machine (`src/workouts/restTimer.ts`, above) stays the source of truth; this ticket adds the countdown, the buttons and the vibration.
+
+### Behaviour
+
+- **Default 90 s.** One value for every set (`REST_UI_DEFAULT_SECONDS` in `src/workouts/rest-timer-view.ts`). A per-exercise rest setting is not part of this ticket.
+- **Auto-start.** A rest starts when the parent changes `startSignal` on `RestTimer` (`src/components/rest-timer.tsx`). The parent adds 1 after each completed working set. The first value seen does not start a rest.
+- **Countdown.** Shows `mm:ss`, rounded up, from `remainingSeconds`. The display re-renders once a second while the rest runs; the interval stops when the rest finishes and on unmount. The end instant is kept, not a counter, so a backgrounded app catches up on return.
+- **+15 s** calls `extendRest` with 15 seconds. It is disabled when the total would pass 1800 s, and it does nothing once the rest has finished or was skipped (the state machine refuses both).
+- **Skip** ends the rest at once and shows `Rest over`. A skipped rest does not vibrate: the user ended it.
+- **Finished** shows `Rest over` until the next set starts a new rest.
+
+### Vibration only
+
+- When a rest runs out on its own, the device vibrates **once** (one 400 ms pulse). Nothing else plays: no sound, no notification.
+- The device call goes through the platform layer: `src/platform/vibration.ts` (interface), `vibration.device.ts` (React Native's built-in `Vibration` API, no new dependency) and `vibration.device.web.ts` (web: rejects with `PlatformUnavailableError`, which the timer ignores). Screens never import `Vibration` directly.
+- The vibration fires once per rest: the hook remembers which rest already fired.
+
+### Structure
+
+- `src/workouts/rest-timer-view.ts`: pure. `formatCountdown` (mm:ss) and `restView` (idle, running or finished text, and whether +15 s is allowed). No React, no device modules.
+- `src/hooks/use-rest-timer.ts`: holds the state in component state, takes an injected clock (`now`, default `Date.now`), and calls `onFinished` once per rest.
+- `src/components/rest-timer.tsx`: the countdown row with its buttons. Vibrates through `@/platform`.
+- No network, no storage, and no set data is logged or sent.
+
+### Deferred
+
+- **Lock-screen notifications and background timing are deferred.** No notification, no background service, no foreground service. The timer only runs while the app is open. A later ticket decides whether a rest should notify when the app is in the background.
+
+### Not wired yet
+
+- The workout logging screen does not exist yet: the Gym tab is still a placeholder (`src/app/index.tsx`), and `logSet` in `src/workouts/logging.ts` has no UI caller. `RestTimer` is therefore not mounted anywhere. The logging ticket must mount it below the set list and bump `startSignal` after a working set is saved.
+
+Tests: `src/__tests__/workouts-rest-timer-view.test.ts` (formatting and the text mapping), `src/__tests__/rest-timer-ui.test.tsx` (countdown, skip, +15 s, one vibration, interval cleanup) and `src/__tests__/platform-vibration.test.ts` (the platform wrapper).
+
 ## Ticket: kg/lbs units
 
 ### Stored truth is kg
