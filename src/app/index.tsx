@@ -1,8 +1,6 @@
-import { PlaceholderScreen } from '@/components/placeholder-screen';
+import { WorkoutLogger } from '@/components/workout-logger';
 
 // Gym is the index route, so the app opens on it.
 export default function GymScreen() {
-  return (
-    <PlaceholderScreen title="Gym" description="Workouts, sets and PRs — coming in phase 2." />
-  );
+  return <WorkoutLogger />;
 }

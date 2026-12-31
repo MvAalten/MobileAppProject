@@ -1,0 +1,397 @@
+/**
+ * The Gym tab: start or resume the open workout, add exercises from the library, log sets and
+ * finish. Each saved set is its own write and starts the rest timer. Rules and formatting are in
+ * `workouts/gym-view-model.ts`; reads and writes are in `hooks/use-workout-logger.ts`.
+ */
+import { useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+
+import { RestTimer } from '@/components/rest-timer';
+import { ThemedText } from '@/components/themed-text';
+import { ThemedView } from '@/components/themed-view';
+import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
+import type { Exercise } from '@/exercises';
+import { useTheme } from '@/hooks/use-theme';
+import { useWorkoutLogger } from '@/hooks/use-workout-logger';
+import {
+  emptyDraft,
+  filterExercises,
+  formatSetLine,
+  formatVolume,
+  SET_TYPE_LABELS,
+  type SetDraft,
+  workoutTotals,
+} from '@/workouts/gym-view-model';
+import { SET_RULES, SET_TYPES, type LoggedExercise, type SetType, type Workout } from '@/workouts/logging';
+import { WEIGHT_UNITS, type WeightUnit } from '@/workouts/units';
+
+function clock(iso: string): string {
+  const date = new Date(iso);
+  return `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+export function WorkoutLogger() {
+  const logger = useWorkoutLogger();
+  const [activeEntryId, setActiveEntryId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<SetDraft | null>(null);
+  const [picking, setPicking] = useState(false);
+  const [query, setQuery] = useState('');
+
+  const workout = logger.workout;
+  const activeEntry = workout?.exercises.find((entry) => entry.id === activeEntryId) ?? null;
+
+  async function openEntry(entry: LoggedExercise) {
+    setActiveEntryId(entry.id);
+    setDraft(null);
+    const next = await logger.draftForEntry(entry);
+    setDraft(next ?? emptyDraft(logger.unit));
+  }
+
+  async function save() {
+    if (!activeEntryId || !draft) return;
+    const next = await logger.saveSet(activeEntryId, draft, SET_RULES[draft.setType]);
+    if (next) setDraft(next);
+  }
+
+  async function addExercise(exerciseId: string) {
+    await logger.addExercise(exerciseId);
+    setPicking(false);
+    setQuery('');
+  }
+
+  async function finish() {
+    await logger.finish();
+    setActiveEntryId(null);
+    setDraft(null);
+    setPicking(false);
+  }
+
+  return (
+    <ThemedView style={styles.container}>
+      <SafeAreaView style={styles.safeArea}>
+        <ScrollView contentContainerStyle={styles.content}>
+          <ThemedText type="subtitle" style={styles.centerText}>
+            Gym
+          </ThemedText>
+
+          {!logger.ready ? (
+            <ThemedText themeColor="textSecondary">Loading…</ThemedText>
+          ) : workout === null ? (
+            <Button label="Start workout" onPress={logger.startOrResume} />
+          ) : (
+            <WorkoutBody
+              workout={workout}
+              unit={logger.unit}
+              restSignal={logger.restSignal}
+              activeEntryId={activeEntryId}
+              onOpenEntry={openEntry}
+              onFinish={finish}
+            />
+          )}
+
+          {logger.error ? (
+            <ThemedText type="smallBold" testID="gym-error" style={styles.centerText}>
+              {logger.error}
+            </ThemedText>
+          ) : null}
+
+          {workout !== null ? (
+            <View style={styles.section}>
+              {picking ? (
+                <ExercisePicker
+                  library={logger.library}
+                  query={query}
+                  onQuery={setQuery}
+                  onPick={addExercise}
+                  onClose={() => setPicking(false)}
+                />
+              ) : (
+                <Button label="Add exercise" onPress={() => setPicking(true)} />
+              )}
+            </View>
+          ) : null}
+
+          {workout !== null && activeEntry && draft ? (
+            <SetForm
+              key={activeEntry.id}
+              draft={draft}
+              onChange={setDraft}
+              onUnitChange={logger.changeUnit}
+              onSave={save}
+              exerciseName={activeEntry.name}
+            />
+          ) : null}
+        </ScrollView>
+      </SafeAreaView>
+    </ThemedView>
+  );
+}
+
+function WorkoutBody({
+  workout,
+  unit,
+  restSignal,
+  activeEntryId,
+  onOpenEntry,
+  onFinish,
+}: {
+  workout: Workout;
+  unit: WeightUnit;
+  restSignal: number;
+  activeEntryId: string | null;
+  onOpenEntry: (entry: LoggedExercise) => void;
+  onFinish: () => void;
+}) {
+  const totals = workoutTotals(workout.exercises);
+  return (
+    <View style={styles.section}>
+      <ThemedText themeColor="textSecondary" style={styles.centerText} testID="gym-totals">
+        {`Started ${clock(workout.startedAt)} · ${totals.exerciseCount} exercises · ${totals.setCount} sets · ${formatVolume(totals.volumeKg, unit)}`}
+      </ThemedText>
+      <RestTimer startSignal={restSignal} />
+      {workout.exercises.length === 0 ? (
+        <ThemedText themeColor="textSecondary" style={styles.centerText}>
+          No exercises yet. Add one to start logging sets.
+        </ThemedText>
+      ) : null}
+      {workout.exercises.map((entry) => (
+        <View key={entry.id} style={styles.card}>
+          <ThemedText type="smallBold">
+            {entry.archived ? `${entry.name} (archived)` : entry.name}
+          </ThemedText>
+          {entry.sets.map((set, index) => (
+            <ThemedText key={set.id} type="small" themeColor="textSecondary">
+              {`${index + 1}. ${formatSetLine(set, unit)}`}
+            </ThemedText>
+          ))}
+          <Pressable
+            accessibilityRole="button"
+            accessibilityState={{ selected: entry.id === activeEntryId }}
+            onPress={() => onOpenEntry(entry)}
+            style={styles.linkButton}
+          >
+            <ThemedText type="smallBold">{entry.id === activeEntryId ? 'Logging' : 'Log a set'}</ThemedText>
+          </Pressable>
+        </View>
+      ))}
+      <Button label="Finish workout" onPress={onFinish} />
+    </View>
+  );
+}
+
+function ExercisePicker({
+  library,
+  query,
+  onQuery,
+  onPick,
+  onClose,
+}: {
+  library: Exercise[];
+  query: string;
+  onQuery: (value: string) => void;
+  onPick: (exerciseId: string) => void;
+  onClose: () => void;
+}) {
+  const theme = useTheme();
+  const matches = filterExercises(library, query);
+  return (
+    <View style={styles.card}>
+      <TextInput
+        accessibilityLabel="Search exercises"
+        placeholder="Search exercises"
+        placeholderTextColor={theme.textSecondary}
+        value={query}
+        onChangeText={onQuery}
+        style={[styles.input, { color: theme.text, backgroundColor: theme.backgroundElement }]}
+      />
+      {matches.map((exercise) => (
+        <Pressable
+          key={exercise.id}
+          accessibilityRole="button"
+          onPress={() => onPick(exercise.id)}
+          style={styles.linkButton}
+        >
+          <ThemedText>{exercise.name}</ThemedText>
+        </Pressable>
+      ))}
+      {matches.length === 0 ? <ThemedText themeColor="textSecondary">No exercise matches.</ThemedText> : null}
+      <Pressable accessibilityRole="button" onPress={onClose} style={styles.linkButton}>
+        <ThemedText type="smallBold">Close</ThemedText>
+      </Pressable>
+    </View>
+  );
+}
+
+function SetForm({
+  draft,
+  onChange,
+  onUnitChange,
+  onSave,
+  exerciseName,
+}: {
+  draft: SetDraft;
+  onChange: (next: SetDraft) => void;
+  /** Also stores the choice as the weight-unit preference. */
+  onUnitChange: (unit: WeightUnit) => void;
+  onSave: () => void;
+  exerciseName: string;
+}) {
+  const theme = useTheme();
+  const rule = SET_RULES[draft.setType];
+  const inputStyle = [styles.input, { color: theme.text, backgroundColor: theme.backgroundElement }];
+  return (
+    <View style={styles.card}>
+      <ThemedText type="smallBold">{`Set for ${exerciseName}`}</ThemedText>
+      <View style={styles.chips}>
+        {SET_TYPES.map((setType: SetType) => (
+          <Chip
+            key={setType}
+            label={SET_TYPE_LABELS[setType]}
+            selected={setType === draft.setType}
+            onPress={() => onChange({ ...draft, setType })}
+          />
+        ))}
+      </View>
+      {rule.weight !== 'forbidden' ? (
+        <View style={styles.row}>
+          <TextInput
+            accessibilityLabel="Weight"
+            placeholder="Weight"
+            placeholderTextColor={theme.textSecondary}
+            keyboardType="decimal-pad"
+            value={draft.weight}
+            onChangeText={(weight) => onChange({ ...draft, weight })}
+            style={[inputStyle, styles.flex]}
+          />
+          <View style={styles.chips}>
+            {WEIGHT_UNITS.map((choice) => (
+              <Chip
+                key={choice}
+                label={choice}
+                selected={choice === draft.unit}
+                onPress={() => {
+                  onChange({ ...draft, unit: choice });
+                  onUnitChange(choice);
+                }}
+              />
+            ))}
+          </View>
+        </View>
+      ) : null}
+      {rule.reps !== 'forbidden' ? (
+        <TextInput
+          accessibilityLabel="Reps"
+          placeholder="Reps"
+          placeholderTextColor={theme.textSecondary}
+          keyboardType="number-pad"
+          value={draft.reps}
+          onChangeText={(reps) => onChange({ ...draft, reps })}
+          style={inputStyle}
+        />
+      ) : null}
+      {rule.duration !== 'forbidden' ? (
+        <TextInput
+          accessibilityLabel="Duration in seconds"
+          placeholder="Duration (seconds)"
+          placeholderTextColor={theme.textSecondary}
+          keyboardType="number-pad"
+          value={draft.durationSeconds}
+          onChangeText={(durationSeconds) => onChange({ ...draft, durationSeconds })}
+          style={inputStyle}
+        />
+      ) : null}
+      <Button label="Save set" onPress={onSave} />
+    </View>
+  );
+}
+
+function Button({ label, onPress }: { label: string; onPress: () => void }) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      onPress={onPress}
+      style={[styles.button, { backgroundColor: theme.backgroundSelected }]}
+    >
+      <ThemedText type="smallBold">{label}</ThemedText>
+    </Pressable>
+  );
+}
+
+function Chip({ label, selected, onPress }: { label: string; selected: boolean; onPress: () => void }) {
+  const theme = useTheme();
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={[styles.chip, { backgroundColor: selected ? theme.backgroundSelected : theme.backgroundElement }]}
+    >
+      <ThemedText type="smallBold">{label}</ThemedText>
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    flexDirection: 'row',
+    justifyContent: 'center',
+  },
+  safeArea: {
+    flex: 1,
+    maxWidth: MaxContentWidth,
+  },
+  content: {
+    flexGrow: 1,
+    gap: Spacing.three,
+    paddingHorizontal: Spacing.four,
+    paddingTop: Spacing.four,
+    paddingBottom: BottomTabInset + Spacing.three,
+  },
+  section: {
+    gap: Spacing.two,
+  },
+  card: {
+    gap: Spacing.two,
+    paddingVertical: Spacing.two,
+  },
+  row: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.two,
+  },
+  flex: {
+    flex: 1,
+  },
+  chips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: Spacing.two,
+  },
+  chip: {
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 8,
+  },
+  input: {
+    minHeight: 44,
+    paddingHorizontal: Spacing.two,
+    borderRadius: 8,
+    fontSize: 16,
+  },
+  button: {
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 8,
+    paddingHorizontal: Spacing.three,
+  },
+  linkButton: {
+    paddingVertical: 6,
+  },
+  centerText: {
+    textAlign: 'center',
+  },
+});
