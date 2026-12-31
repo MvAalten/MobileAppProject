@@ -3,7 +3,7 @@
  * workout, add an exercise, log one set (one write per set), finish the workout, and keep the
  * weight-unit preference. The rules that can be pure live in `workouts/gym-view-model.ts`.
  */
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getDatabase } from '@/db';
 import { listExercises, type Exercise } from '@/exercises';
@@ -46,13 +46,16 @@ export type WorkoutLogger = {
   error: string | null;
   /** Counts up after each saved set. The rest timer starts when it changes. */
   restSignal: number;
+  /** True while a start, add, save or finish is running. Controls disable on this. */
+  busy: boolean;
   startOrResume: () => Promise<void>;
   addExercise: (exerciseId: string) => Promise<void>;
   /** The form values to start the next set of this entry with, or null if the read failed. */
   draftForEntry: (entry: LoggedExercise) => Promise<SetDraft | null>;
   /** Saves one set. Returns the values to start the next set with, or null if nothing was saved. */
   saveSet: (entryId: string, draft: SetDraft, rule: SetFieldRule) => Promise<SetDraft | null>;
-  finish: () => Promise<void>;
+  /** Resolves true when the workout was finished. */
+  finish: () => Promise<boolean>;
   changeUnit: (unit: WeightUnit) => Promise<void>;
 };
 
@@ -63,6 +66,24 @@ export function useWorkoutLogger(): WorkoutLogger {
   const [library, setLibrary] = useState<Exercise[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [restSignal, setRestSignal] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false);
+
+  /**
+   * Single-flight: a second start, add, save or finish that begins while one is running returns
+   * null without touching the database. This stops double taps from writing twice.
+   */
+  const once = useCallback(async <T,>(work: () => Promise<T>): Promise<T | null> => {
+    if (busyRef.current) return null;
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      return await work();
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
+    }
+  }, []);
 
   /** Runs one action on the app connection. A failure is shown as `error`; the result is null then. */
   const attempt = useCallback(async <T,>(work: (sql: Connection) => Promise<T>): Promise<T | null> => {
@@ -103,22 +124,26 @@ export function useWorkoutLogger(): WorkoutLogger {
   }, []);
 
   const startOrResume = useCallback(async () => {
-    await attempt(async (sql) => {
-      const id = findOpenWorkoutId(await listWorkouts(sql)) ?? (await startWorkout(sql));
-      setWorkout(await getWorkout(sql, id));
-    });
-  }, [attempt]);
+    await once(() =>
+      attempt(async (sql) => {
+        const id = findOpenWorkoutId(await listWorkouts(sql)) ?? (await startWorkout(sql));
+        setWorkout(await getWorkout(sql, id));
+      }),
+    );
+  }, [attempt, once]);
 
   const addExercise = useCallback(
     async (exerciseId: string) => {
       if (!workout) return;
       const workoutId = workout.id;
-      await attempt(async (sql) => {
-        await addExerciseToWorkout(sql, workoutId, exerciseId);
-        setWorkout(await getWorkout(sql, workoutId));
-      });
+      await once(() =>
+        attempt(async (sql) => {
+          await addExerciseToWorkout(sql, workoutId, exerciseId);
+          setWorkout(await getWorkout(sql, workoutId));
+        }),
+      );
     },
-    [attempt, workout],
+    [attempt, once, workout],
   );
 
   const draftForEntry = useCallback(
@@ -138,35 +163,59 @@ export function useWorkoutLogger(): WorkoutLogger {
     async (entryId: string, draft: SetDraft, rule: SetFieldRule) => {
       if (!workout) return null;
       const workoutId = workout.id;
-      return attempt(async (sql) => {
+      return once(async () => {
+        // Validate, then one write. Failure before the write leaves the database unchanged.
         const checked = draftToSetInput(draft, rule);
-        if (!checked.ok) throw new Error(checked.message);
+        if (!checked.ok) {
+          setError(checked.message);
+          return null;
+        }
         const values = validateSet(checked.input);
-        await logSet(sql, entryId, checked.input);
-        setWorkout(await getWorkout(sql, workoutId));
+        const saved = await attempt(async (sql) => {
+          await logSet(sql, entryId, checked.input);
+          return true;
+        });
+        if (!saved) return null;
+        // The set is saved. A failed refresh must not be reported as a failed save.
         setRestSignal((count) => count + 1);
+        setError(null);
+        try {
+          const sql = (await getDatabase()).connection;
+          setWorkout(await getWorkout(sql, workoutId));
+        } catch {
+          setError('Set saved. The screen could not refresh; reopen the workout to see it.');
+        }
         return draftFromSet(values, unit);
       });
     },
-    [attempt, unit, workout],
+    [attempt, once, unit, workout],
   );
 
-  const finish = useCallback(async () => {
-    if (!workout) return;
+  const finish = useCallback(async (): Promise<boolean> => {
+    if (!workout) return false;
     const workoutId = workout.id;
-    const done = await attempt(async (sql) => {
-      await finishWorkout(sql, workoutId);
-      return true;
-    });
+    const done = await once(() =>
+      attempt(async (sql) => {
+        await finishWorkout(sql, workoutId);
+        return true;
+      }),
+    );
     if (done) setWorkout(null);
-  }, [attempt, workout]);
+    return done === true;
+  }, [attempt, once, workout]);
 
   const changeUnit = useCallback(
     async (next: WeightUnit) => {
+      const previous = unit;
       setUnit(next);
-      await attempt((sql) => setWeightUnitPreference(sql, next));
+      const saved = await attempt(async (sql) => {
+        await setWeightUnitPreference(sql, next);
+        return true;
+      });
+      // Show the stored unit: if the save failed, go back to what is stored.
+      if (!saved) setUnit(previous);
     },
-    [attempt],
+    [attempt, unit],
   );
 
   return {
@@ -176,6 +225,7 @@ export function useWorkoutLogger(): WorkoutLogger {
     library,
     error,
     restSignal,
+    busy,
     startOrResume,
     addExercise,
     draftForEntry,

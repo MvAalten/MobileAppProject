@@ -3,7 +3,7 @@
  * finish. Each saved set is its own write and starts the rest timer. Rules and formatting are in
  * `workouts/gym-view-model.ts`; reads and writes are in `hooks/use-workout-logger.ts`.
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -40,18 +40,23 @@ export function WorkoutLogger() {
 
   const workout = logger.workout;
   const activeEntry = workout?.exercises.find((entry) => entry.id === activeEntryId) ?? null;
+  /** The entry the form is for right now. A read that finishes for an older entry is dropped. */
+  const selectedRef = useRef<string | null>(null);
 
   async function openEntry(entry: LoggedExercise) {
+    selectedRef.current = entry.id;
     setActiveEntryId(entry.id);
     setDraft(null);
     const next = await logger.draftForEntry(entry);
+    if (selectedRef.current !== entry.id) return;
     setDraft(next ?? emptyDraft(logger.unit));
   }
 
   async function save() {
-    if (!activeEntryId || !draft) return;
-    const next = await logger.saveSet(activeEntryId, draft, SET_RULES[draft.setType]);
-    if (next) setDraft(next);
+    const entryId = activeEntryId;
+    if (!entryId || !draft) return;
+    const next = await logger.saveSet(entryId, draft, SET_RULES[draft.setType]);
+    if (next && selectedRef.current === entryId) setDraft(next);
   }
 
   async function addExercise(exerciseId: string) {
@@ -61,7 +66,9 @@ export function WorkoutLogger() {
   }
 
   async function finish() {
-    await logger.finish();
+    const done = await logger.finish();
+    if (!done) return;
+    selectedRef.current = null;
     setActiveEntryId(null);
     setDraft(null);
     setPicking(false);
@@ -78,13 +85,14 @@ export function WorkoutLogger() {
           {!logger.ready ? (
             <ThemedText themeColor="textSecondary">Loading…</ThemedText>
           ) : workout === null ? (
-            <Button label="Start workout" onPress={logger.startOrResume} />
+            <Button label="Start workout" onPress={logger.startOrResume} disabled={logger.busy} />
           ) : (
             <WorkoutBody
               workout={workout}
               unit={logger.unit}
               restSignal={logger.restSignal}
               activeEntryId={activeEntryId}
+              busy={logger.busy}
               onOpenEntry={openEntry}
               onFinish={finish}
             />
@@ -107,7 +115,7 @@ export function WorkoutLogger() {
                   onClose={() => setPicking(false)}
                 />
               ) : (
-                <Button label="Add exercise" onPress={() => setPicking(true)} />
+                <Button label="Add exercise" onPress={() => setPicking(true)} disabled={logger.busy} />
               )}
             </View>
           ) : null}
@@ -119,6 +127,7 @@ export function WorkoutLogger() {
               onChange={setDraft}
               onUnitChange={logger.changeUnit}
               onSave={save}
+              busy={logger.busy}
               exerciseName={activeEntry.name}
             />
           ) : null}
@@ -133,6 +142,7 @@ function WorkoutBody({
   unit,
   restSignal,
   activeEntryId,
+  busy,
   onOpenEntry,
   onFinish,
 }: {
@@ -140,6 +150,7 @@ function WorkoutBody({
   unit: WeightUnit;
   restSignal: number;
   activeEntryId: string | null;
+  busy: boolean;
   onOpenEntry: (entry: LoggedExercise) => void;
   onFinish: () => void;
 }) {
@@ -175,7 +186,7 @@ function WorkoutBody({
           </Pressable>
         </View>
       ))}
-      <Button label="Finish workout" onPress={onFinish} />
+      <Button label="Finish workout" onPress={onFinish} disabled={busy} />
     </View>
   );
 }
@@ -228,6 +239,7 @@ function SetForm({
   onChange,
   onUnitChange,
   onSave,
+  busy,
   exerciseName,
 }: {
   draft: SetDraft;
@@ -235,6 +247,7 @@ function SetForm({
   /** Also stores the choice as the weight-unit preference. */
   onUnitChange: (unit: WeightUnit) => void;
   onSave: () => void;
+  busy: boolean;
   exerciseName: string;
 }) {
   const theme = useTheme();
@@ -301,18 +314,20 @@ function SetForm({
           style={inputStyle}
         />
       ) : null}
-      <Button label="Save set" onPress={onSave} />
+      <Button label="Save set" onPress={onSave} disabled={busy} />
     </View>
   );
 }
 
-function Button({ label, onPress }: { label: string; onPress: () => void }) {
+function Button({ label, onPress, disabled = false }: { label: string; onPress: () => void; disabled?: boolean }) {
   const theme = useTheme();
   return (
     <Pressable
       accessibilityRole="button"
+      accessibilityState={{ disabled }}
+      disabled={disabled}
       onPress={onPress}
-      style={[styles.button, { backgroundColor: theme.backgroundSelected }]}
+      style={[styles.button, { backgroundColor: theme.backgroundSelected, opacity: disabled ? 0.5 : 1 }]}
     >
       <ThemedText type="smallBold">{label}</ThemedText>
     </Pressable>
