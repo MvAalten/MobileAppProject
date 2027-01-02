@@ -10,10 +10,12 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { RestTimer } from '@/components/rest-timer';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { WorkoutCopyPicker } from '@/components/workout-copy-picker';
 import { WorkoutHistory } from '@/components/workout-history';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import type { Exercise } from '@/exercises';
 import { useTheme } from '@/hooks/use-theme';
+import { useWorkoutCopy } from '@/hooks/use-workout-copy';
 import { useWorkoutLogger } from '@/hooks/use-workout-logger';
 import {
   emptyDraft,
@@ -25,6 +27,8 @@ import {
   workoutTotals,
 } from '@/workouts/gym-view-model';
 import { SET_RULES, SET_TYPES, type LoggedExercise, type SetType, type Workout } from '@/workouts/logging';
+import { copyBlockReason } from '@/workouts/copy-view-model';
+import type { WorkoutHistoryItem } from '@/workouts/workout-list';
 import { WEIGHT_UNITS, type WeightUnit } from '@/workouts/units';
 
 function clock(iso: string): string {
@@ -41,10 +45,21 @@ export function WorkoutLogger() {
   /** The History screen is drawn over the Gym screen. The Gym screen stays mounted, so its state is kept. */
   const [historyOpen, setHistoryOpen] = useState(false);
 
+  const copy = useWorkoutCopy();
+
   const workout = logger.workout;
   const activeEntry = workout?.exercises.find((entry) => entry.id === activeEntryId) ?? null;
   /** The entry the form is for right now. A read that finishes for an older entry is dropped. */
   const selectedRef = useRef<string | null>(null);
+
+  /** A copy creates a new open workout, so it is only offered when none is open. */
+  const copyBlock = copyBlockReason({ openWorkoutId: workout?.id ?? null, busy: false });
+  const copyDisabled = copyBlock !== null || logger.busy || copy.busy;
+
+  async function copyPicked(item: WorkoutHistoryItem) {
+    const copied = await copy.copyFrom(item, workout?.id ?? null);
+    if (copied) await logger.reload();
+  }
 
   async function openEntry(entry: LoggedExercise) {
     selectedRef.current = entry.id;
@@ -90,7 +105,7 @@ export function WorkoutLogger() {
             {!logger.ready ? (
               <ThemedText themeColor="textSecondary">Loading…</ThemedText>
             ) : workout === null ? (
-              <Button label="Start workout" onPress={logger.startOrResume} disabled={logger.busy} />
+              <Button label="Start workout" onPress={logger.startOrResume} disabled={logger.busy || copy.busy} />
             ) : (
               <WorkoutBody
                 workout={workout}
@@ -107,6 +122,44 @@ export function WorkoutLogger() {
               <ThemedText type="smallBold" testID="gym-error" style={styles.centerText}>
                 {logger.error}
               </ThemedText>
+            ) : null}
+
+            {logger.ready ? (
+              <View style={styles.section}>
+                {workout === null && copy.pickerOpen ? (
+                  <WorkoutCopyPicker
+                    items={copy.items}
+                    hasMore={copy.hasMore}
+                    busy={copy.busy || logger.busy}
+                    onCopy={copyPicked}
+                    onLoadMore={copy.loadMore}
+                    onClose={copy.closePicker}
+                  />
+                ) : (
+                  <>
+                    <Button
+                      label="Copy from a past workout"
+                      onPress={() => copy.openPicker(workout?.id ?? null)}
+                      disabled={copyDisabled}
+                    />
+                    {copyBlock !== null ? (
+                      <ThemedText themeColor="textSecondary" style={styles.centerText} testID="gym-copy-blocked">
+                        {copyBlock}
+                      </ThemedText>
+                    ) : null}
+                  </>
+                )}
+                {copy.message ? (
+                  <ThemedText type="smallBold" testID="gym-copy-message" style={styles.centerText}>
+                    {copy.message}
+                  </ThemedText>
+                ) : null}
+                {copy.error ? (
+                  <ThemedText type="smallBold" testID="gym-copy-error" style={styles.centerText}>
+                    {copy.error}
+                  </ThemedText>
+                ) : null}
+              </View>
             ) : null}
 
             {workout !== null ? (

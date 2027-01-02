@@ -49,6 +49,8 @@ export type WorkoutLogger = {
   /** True while a start, add, save or finish is running. Controls disable on this. */
   busy: boolean;
   startOrResume: () => Promise<void>;
+  /** Reads the open workout again (used after a copy starts a new one). */
+  reload: () => Promise<void>;
   addExercise: (exerciseId: string) => Promise<void>;
   /** The form values to start the next set of this entry with, or null if the read failed. */
   draftForEntry: (entry: LoggedExercise) => Promise<SetDraft | null>;
@@ -128,6 +130,15 @@ export function useWorkoutLogger(): WorkoutLogger {
       attempt(async (sql) => {
         const id = findOpenWorkoutId(await listWorkouts(sql)) ?? (await startWorkout(sql));
         setWorkout(await getWorkout(sql, id));
+      }),
+    );
+  }, [attempt, once]);
+
+  const reload = useCallback(async () => {
+    await once(() =>
+      attempt(async (sql) => {
+        const open = findOpenWorkoutId(await listWorkouts(sql));
+        setWorkout(open === null ? null : await getWorkout(sql, open));
       }),
     );
   }, [attempt, once]);
@@ -227,6 +238,7 @@ export function useWorkoutLogger(): WorkoutLogger {
     restSignal,
     busy,
     startOrResume,
+    reload,
     addExercise,
     draftForEntry,
     saveSet,
