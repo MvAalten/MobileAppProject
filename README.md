@@ -16,20 +16,21 @@ Needs Node, Python 3.12+ and GNU make. On Windows, install make with
 | `make android` | Start the emulator, build + install the dev build, start Metro; see [Android emulator](#android-emulator) |
 | `make emulator` / `make avd` | Only start the emulator / only create it |
 | `make release-smoke` | Install the release APK on the running emulator and launch it repeatedly; fails on a crash. **Deletes ALL app data (database, key) on the emulator.** Not part of `make check`; see [Release smoke check](#release-smoke-check) |
-| `make check` | Lint + typecheck + tests + deps + release-manifest + op-sqlite: run before every commit |
+| `make check` | Lint + typecheck + tests + deps + release-manifest + op-sqlite + no-backup: run before every commit |
 | `make lint` | ESLint for the app, ruff for `tools/` |
 | `make format` | ruff autofix + format for Python |
 | `make typecheck` | `tsc --noEmit` |
-| `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-release-manifest` (`node --test` for the no-network plugin and its guard), `test-op-sqlite`, `test-release-smoke` (`node --test` for the op-sqlite guard and the smoke script), `test-platform-guard` (`node --test` for the ESLint rule around `src/platform/`), `test-inspect-backup` (`node --test` for `scripts/inspect-backup.js`), `test-js` (Jest for the app in `src/`) |
-| `make test-py` / `make test-deps` / `make test-release-manifest` / `make test-op-sqlite` / `make test-release-smoke` / `make test-platform-guard` / `make test-js` | Run one of the seven suites |
+| `make test` | All tests: `test-py` (pytest for `tools/`), `test-deps` (`node --test` for `scripts/check-deps.js`), `test-release-manifest` (`node --test` for the no-network plugin and its guard), `test-op-sqlite`, `test-no-backup` (`node --test` for the no-backup plugin and its guard), `test-release-smoke` (`node --test` for the op-sqlite guard and the smoke script), `test-platform-guard` (`node --test` for the ESLint rule around `src/platform/`), `test-inspect-backup` (`node --test` for `scripts/inspect-backup.js`), `test-js` (Jest for the app in `src/`) |
+| `make test-py` / `make test-deps` / `make test-release-manifest` / `make test-op-sqlite` / `make test-no-backup` / `make test-release-smoke` / `make test-platform-guard` / `make test-js` | Run one of the eight suites |
 | `make deps` | Fail if a production dependency has a non-open-source license or is banned (Google/Firebase, telemetry, `expo-updates`); see `scripts/check-deps.js` |
 | `make release-manifest` | Fail if release builds could get network permissions; see [No network in release builds](#no-network-in-release-builds) |
 | `make op-sqlite` | Fail unless op-sqlite is pinned and built with SQLCipher only; see [Encrypted database](#encrypted-database) |
+| `make no-backup` | Fail unless the app is excluded from cloud backup and device transfer; see [No backup or device transfer](#no-backup-or-device-transfer) |
 | `make doctor` | `expo-doctor` |
 | `make refdata-exercises-download` | Download free-exercise-db once (needs network). Checked against the pinned SHA-256 in `tools/refdata/exercises/source.py`; writes `tools/refdata/exercises/raw/` |
 | `make refdata-exercises` | Rebuild `src/exercises/exercise-seed.json` from the committed raw files (offline). `make test-py` fails if it is stale |
 
-No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm run check:op-sqlite`, `npm test` (Jest), `npm run test:deps`, `npm run test:release-manifest`, `npm run test:op-sqlite`, `npm run test:release-smoke`, `npm run test:platform-guard`, etc. `npm run check` runs lint, typecheck, Jest, the script tests, the deps guard, the release-manifest guard and the op-sqlite guard, but not the Python tests (use `make check` for those).
+No make? Use `npm run dev`, `npm run dev:usb`, `npm run check`, `npm run check:deps`, `npm run check:op-sqlite`, `npm run check:no-backup`, `npm test` (Jest), `npm run test:deps`, `npm run test:release-manifest`, `npm run test:op-sqlite`, `npm run test:release-smoke`, `npm run test:platform-guard`, `npm run test:no-backup`, etc. `npm run check` runs lint, typecheck, Jest, the script tests, the deps guard, the release-manifest guard, the op-sqlite guard and the no-backup guard, but not the Python tests (use `make check` for those).
 
 CI runs `make check` on Linux and Windows for every pull request (`.github/workflows/check.yml`).
 
@@ -122,6 +123,49 @@ replace that layer. Each capability has an interface file, an Android implementa
 - The GPS and camera tickets add their libraries. See
   `docs/decisions.md`, "Ticket: platform interface skeleton", for why each was picked.
 
+## No backup or device transfer
+
+Nothing of the app goes to Android cloud backup (Google Drive) or to device-to-device transfer (a new
+phone set up from the old one, by cable or wirelessly). Users move their data with the app's own export
+(a later ticket).
+
+The config plugin [`plugins/with-no-backup.js`](plugins/with-no-backup.js) (registered in `app.json`)
+does this during `npx expo prebuild`:
+
+- `android:allowBackup="false"` (also `"allowBackup": false` in `app.json`). This turns off cloud backup
+  and `adb backup` on every Android version.
+- `android:dataExtractionRules="@xml/no_data_extraction_rules"` (Android 12+). This is still needed:
+  on Android 12+ an app that targets API 31+ takes part in device-to-device transfer **even with
+  `allowBackup="false"`**; only these rules can exclude its files there. They exclude every domain
+  (`root`, `file`, `database`, `sharedpref`, `external`, `device_root`, `device_file`, `device_database`,
+  `device_sharedpref`) in both `<cloud-backup>` and `<device-transfer>`.
+- `android:fullBackupContent="@xml/no_backup_rules"` (Android ≤ 11), with the same excludes, in case
+  `allowBackup` is ever turned back on.
+
+The two XML files are written to `android/app/src/main/res/xml/` with a "Generated by" marker; the plugin
+refuses to overwrite a file there without it. `expo-secure-store` has `configureAndroidBackup: false` in
+`app.json`, so its plugin no longer writes its own rules (which only excluded `SecureStore.xml`).
+
+`make no-backup` (part of `make check`) checks `app.json` and runs the plugin (and expo-secure-store's
+plugin) without an SDK. To check a built APK:
+
+```bash
+BT=$ANDROID_HOME/build-tools/37.0.0
+$BT/aapt dump xmltree app/build/outputs/apk/release/app-release.apk AndroidManifest.xml | grep -E 'allowBackup|fullBackupContent|dataExtractionRules'
+$BT/aapt2 dump resources app/build/outputs/apk/release/app-release.apk | grep -A1 'xml/no_'
+# release shortens resource paths (for example res/R4.xml); dump the file aapt2 printed:
+$BT/aapt dump xmltree app/build/outputs/apk/release/app-release.apk res/R4.xml
+```
+
+`allowBackup` must be `0x0`, and the two references (`@0x7f…`) must be the ids that `aapt2` lists for
+`xml/no_backup_rules` and `xml/no_data_extraction_rules`. In a debug APK the files keep their names
+(`res/xml/no_data_extraction_rules.xml`). expo-secure-store's own `secure_store_*` XML files are still in
+the APK (they come with the library) but nothing references them. On the emulator, `adb shell dumpsys package com.mvaalten.healthapp | grep flags`
+must not list `ALLOW_BACKUP`, and `adb shell bmgr backupnow com.mvaalten.healthapp` must not back it up
+(see `docs/decisions.md` for the full check).
+
+iOS is not covered yet (iOS ticket).
+
 ## Encrypted database
 
 All personal data goes into one SQLCipher-encrypted SQLite file, `fitness.db`, in the app's private
@@ -149,12 +193,9 @@ the app needs a development build (`make android`), not Expo Go.
   it back. Debug and release builds work the same way; there is no dev key any more. No biometric or PIN
   prompt is needed to read the key: the [app lock](#app-lock) is a screen in front of the app, not part
   of the key. The key is never logged or shown.
-- **The key is excluded from Android backup.** The `expo-secure-store` config plugin (in `app.json`, with
-  `configureAndroidBackup: true`) sets `android:fullBackupContent` and `android:dataExtractionRules` to
-  rules that only include shared preferences and exclude `SecureStore`, for cloud backup and for
-  device-to-device transfer. `android:allowBackup` is still `true`; only the SecureStore prefs are excluded,
-  and because the rules are include-only, `fitness.db` is not backed up either. The dataExtractionRules
-  ticket will tighten this (see `docs/decisions.md`, ticket 4).
+- **Nothing is backed up or transferred**, neither the database nor the encrypted key; see
+  [No backup or device transfer](#no-backup-or-device-transfer). The Keystore key itself can never leave
+  the device anyway.
 - **`fitness.db` without a key is never overwritten.** If there is no key but `fitness.db` (or its `-wal`,
   `-shm` or `-journal` file) exists, no key is created and Settings shows
   `Storage: key missing - the database exists, but its key is not on this device, so it can't be opened. The file was left unchanged. To start over, clear the app's storage in Android Settings (Apps → this app → Storage → Clear storage). This deletes all data.`

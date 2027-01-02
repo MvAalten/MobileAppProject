@@ -23,15 +23,16 @@
 #
 # Quality
 #   make setup      install npm packages and the Python venv with ruff + pytest
-#   make check      everything CI should run: lint + typecheck + tests + deps + release-manifest + op-sqlite
+#   make check      everything CI should run: lint + typecheck + tests + deps + release-manifest + op-sqlite + no-backup
 #   make lint       ESLint (app) + ruff (tools/)
 #   make format     ruff format + autofix for Python
 #   make typecheck  tsc --noEmit
-#   make test       all tests: test-py + test-deps + test-release-manifest + test-op-sqlite + test-release-smoke + test-platform-guard + test-js
+#   make test       all tests: test-py + test-deps + test-release-manifest + test-op-sqlite + test-no-backup + test-release-smoke + test-platform-guard + test-js
 #   make test-py    pytest for tools/
 #   make test-deps  node --test for scripts/check-deps.js
 #   make test-release-manifest  node --test for the release-manifest plugin and guard
 #   make test-op-sqlite  node --test for the op-sqlite guard
+#   make test-no-backup  node --test for the no-backup plugin and guard
 #   make test-release-smoke  node --test for the release smoke script (no emulator needed)
 #   make test-platform-guard  node --test for the ESLint rule that keeps device modules in src/platform/
 #   make test-inspect-backup  node --test for scripts/inspect-backup.js (decrypts a backup made on the emulator)
@@ -39,6 +40,7 @@
 #   make deps       license + banned-package check of production dependencies
 #   make release-manifest  release builds must not get network permissions (config plugin guard)
 #   make op-sqlite  op-sqlite must be pinned and built with SQLCipher only
+#   make no-backup  nothing may go to cloud backup or device transfer (config plugin guard)
 #   make doctor     expo-doctor
 #
 # Reference data (exercise library, see docs/decisions.md)
@@ -71,7 +73,7 @@ NODE_STAMP := node_modules/.package-lock.json
 .DEFAULT_GOAL := start
 .NOTPARALLEL:
 .PHONY: help start usb wifi tunnel web android emulator avd release-smoke install setup venv \
-        check lint lint-js lint-py format typecheck test test-py test-deps test-release-manifest test-op-sqlite test-release-smoke test-platform-guard test-inspect-backup test-js deps release-manifest op-sqlite doctor \
+        check lint lint-js lint-py format typecheck test test-py test-deps test-release-manifest test-op-sqlite test-no-backup test-release-smoke test-platform-guard test-inspect-backup test-js deps release-manifest op-sqlite no-backup doctor \
         refdata-exercises-download refdata-exercises
 
 help:
@@ -80,7 +82,7 @@ help:
 	@echo "release-smoke WARNING: uninstalling <pkg> on <serial>: ALL app data (database, key) will be deleted"
 	@echo Setup:   make setup
 	@echo Data:    make refdata-exercises-download (network, once) / make refdata-exercises (offline rebuild)
-	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / test-py / test-deps / test-release-manifest / test-op-sqlite / test-release-smoke / test-platform-guard / test-inspect-backup / test-js / deps / release-manifest / op-sqlite / doctor
+	@echo Quality: make check / lint / lint-js / lint-py / format / typecheck / test / test-py / test-deps / test-release-manifest / test-op-sqlite / test-no-backup / test-release-smoke / test-platform-guard / test-inspect-backup / test-js / deps / release-manifest / op-sqlite / no-backup / doctor
 
 # ---- run --------------------------------------------------------------
 
@@ -130,7 +132,7 @@ $(RUFF): requirements-dev.txt
 
 # ---- quality ----------------------------------------------------------
 
-check: lint typecheck test deps release-manifest op-sqlite
+check: lint typecheck test deps release-manifest op-sqlite no-backup
 
 lint: lint-js lint-py
 
@@ -148,7 +150,7 @@ format: $(RUFF)
 typecheck: $(NODE_STAMP)
 	npx tsc --noEmit
 
-test: test-py test-deps test-release-manifest test-op-sqlite test-release-smoke test-platform-guard test-inspect-backup test-js
+test: test-py test-deps test-release-manifest test-op-sqlite test-no-backup test-release-smoke test-platform-guard test-inspect-backup test-js
 
 test-py: $(RUFF)
 	$(VENV_PY) -m pytest
@@ -161,6 +163,9 @@ test-release-manifest: $(NODE_STAMP)
 
 test-op-sqlite:
 	node --test scripts/check-op-sqlite.test.js
+
+test-no-backup: $(NODE_STAMP)
+	node --test plugins/with-no-backup.test.js scripts/check-no-backup.test.js
 
 test-release-smoke:
 	node --test scripts/release-smoke.test.js
@@ -182,6 +187,9 @@ release-manifest: $(NODE_STAMP)
 
 op-sqlite:
 	node scripts/check-op-sqlite.js
+
+no-backup: $(NODE_STAMP)
+	node scripts/check-no-backup.js
 
 doctor: $(NODE_STAMP)
 	npx expo-doctor
