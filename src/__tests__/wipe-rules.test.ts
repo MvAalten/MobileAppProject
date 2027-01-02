@@ -1,8 +1,19 @@
 import { createWipe, phraseMatches, wipePlan, WIPE_PHRASE, type WipeDeps } from '@/wipe';
 
-// The wipe's rules are device-free. This mock throws if anything loads the device platform.
+// The wipe's rules are device-free. Each mock throws if anything loads a device module, so a
+// runtime import of one of them from wipe.ts or plan.ts fails the suite at load time.
+// (Type-only imports are erased and do not load anything.)
 jest.mock('@/platform', () => {
-  throw new Error('the device platform was loaded by a device-free wipe module');
+  throw new Error('the device module @/platform was loaded by a device-free wipe module');
+});
+jest.mock('@/db', () => {
+  throw new Error('the device module @/db was loaded by a device-free wipe module');
+});
+jest.mock('@/lock', () => {
+  throw new Error('the device module @/lock was loaded by a device-free wipe module');
+});
+jest.mock('@/backup/native', () => {
+  throw new Error('the device module @/backup/native was loaded by a device-free wipe module');
 });
 
 const NAMES = {
@@ -29,6 +40,9 @@ function fakeDeps(overrides: Partial<WipeDeps> = {}) {
     }),
     removeKey: jest.fn(async () => {
       calls.push('removeKey');
+    }),
+    markWiped: jest.fn(() => {
+      calls.push('markWiped');
     }),
     ...overrides,
   };
@@ -104,7 +118,36 @@ describe('the run', () => {
     const { deps, calls } = fakeDeps();
     const result = await createWipe(deps).wipeAllData(RIGHT);
     expect(result).toEqual({ status: 'wiped' });
-    expect(calls).toEqual(['lockEnabled', 'checkPin', 'removeFiles', 'removeKey']);
+    expect(calls).toEqual(['lockEnabled', 'checkPin', 'removeFiles', 'removeKey', 'markWiped']);
+  });
+
+  it('marks the database wiped only after both steps succeed, never on a failed step', async () => {
+    const failFiles = fakeDeps({
+      removeFiles: async () => {
+        throw new Error('disk error');
+      },
+    });
+    await createWipe(failFiles.deps).wipeAllData(RIGHT);
+    expect(failFiles.deps.markWiped).not.toHaveBeenCalled();
+
+    const failKey = fakeDeps({
+      removeKey: async () => {
+        throw new Error('keystore busy');
+      },
+    });
+    await createWipe(failKey.deps).wipeAllData(RIGHT);
+    expect(failKey.deps.markWiped).not.toHaveBeenCalled();
+  });
+
+  it('keeps the database usable and says so when only the key step fails', async () => {
+    const { deps } = fakeDeps({
+      removeKey: async () => {
+        throw new Error('keystore busy');
+      },
+    });
+    const result = await createWipe(deps).wipeAllData(RIGHT);
+    if (result.status !== 'failed') throw new Error('expected a failure');
+    expect(result.message).toBe('The data files were deleted. Only the database key is left; try again to remove it.');
   });
 
   it('keeps the key when the file step fails, and says which step failed', async () => {
@@ -161,7 +204,14 @@ describe('the run', () => {
     });
     const wipe = createWipe(deps);
     const first = wipe.wipeAllData(RIGHT);
-    const second = await wipe.wipeAllData(RIGHT);
+    // Bounded wait: if the busy guard were missing, the second call would run removeFiles,
+    // which waits on `gate` forever. The race then fails the assertion instead of hanging.
+    let timer!: ReturnType<typeof setTimeout>;
+    const timeout = new Promise<'timed-out'>((resolve) => {
+      timer = setTimeout(() => resolve('timed-out'), 1000);
+    });
+    const second = await Promise.race([wipe.wipeAllData(RIGHT), timeout]);
+    clearTimeout(timer);
     expect(second).toEqual({ status: 'busy' });
     release();
     expect(await first).toEqual({ status: 'wiped' });

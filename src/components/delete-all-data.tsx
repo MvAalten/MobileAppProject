@@ -7,19 +7,20 @@ import { Spacing } from '@/constants/theme';
 import { useTheme } from '@/hooks/use-theme';
 import { formatWait } from '@/lock/format';
 import { PIN_MAX_LENGTH, PIN_MIN_LENGTH } from '@/lock';
-import { isDatabaseAvailable } from '@/db';
+import { isDatabaseAvailable, isDatabaseWiped } from '@/db';
 import { phraseMatches, WIPE_PHRASE, type Wipe, type WipeResult } from '@/wipe';
 import { defaultWipe, WIPE_PLAN } from '@/wipe/device';
 
 type State =
   | { kind: 'closed' }
+  | { kind: 'locked' }
   | { kind: 'form'; message?: string }
   | { kind: 'deleting' }
   | { kind: 'done' }
   | { kind: 'failed'; message: string };
 
 const WARNING =
-  'This deletes all data in the app: every workout, food and meal entry, custom food and preset, and the app\'s own backup copies. It cannot be undone. Backups you exported to a folder you chose are not deleted; remove those yourself. The app lock stays on.';
+  'This permanently deletes all data in the app database: workouts, food and meal entries, custom foods and presets. It cannot be undone. It removes the database file fitness.db with its -wal, -shm and -journal files; the db-backups folder (copies made before each database upgrade, and their temp files); the temp files in cache/tmp; and unfinished backup copies in the cache. Then it removes the database key from the secure store. Your app lock PIN stays on and is not deleted. Backups you exported to a folder you chose are not touched; remove those yourself.';
 
 const STEP_TITLES = { files: 'Data files', key: 'Database key' } as const;
 
@@ -80,7 +81,8 @@ function Section({ children }: { children: ReactNode }) {
  */
 export function DeleteAllDataSection({ wipe = defaultWipe }: { wipe?: Wipe }) {
   const theme = useTheme();
-  const [state, setState] = useState<State>({ kind: 'closed' });
+  // After a wipe in this run the database is gone for good: show only the result, no actions.
+  const [state, setState] = useState<State>(() => (isDatabaseWiped() ? { kind: 'done' } : { kind: 'closed' }));
   const [pin, setPin] = useState('');
   const [phrase, setPhrase] = useState('');
 
@@ -93,6 +95,18 @@ export function DeleteAllDataSection({ wipe = defaultWipe }: { wipe?: Wipe }) {
 
   const ready =
     state.kind === 'form' && pin.length >= PIN_MIN_LENGTH && pin.length <= PIN_MAX_LENGTH && phraseMatches(phrase);
+
+  // Asked before the PIN pad is shown: with the app lock off there is no PIN to confirm with.
+  const open = async () => {
+    let enabled: boolean;
+    try {
+      enabled = await wipe.lockEnabled();
+    } catch {
+      setState({ kind: 'failed', message: 'The app lock could not be checked. Nothing was deleted.' });
+      return;
+    }
+    setState(enabled ? { kind: 'form' } : { kind: 'locked' });
+  };
 
   const confirm = async () => {
     if (!ready) return;
@@ -114,6 +128,10 @@ export function DeleteAllDataSection({ wipe = defaultWipe }: { wipe?: Wipe }) {
         // A delete is already running; its own result is shown when it ends.
         return;
       case 'refused':
+        if (result.reason === 'lock-off') {
+          setState({ kind: 'locked' });
+          return;
+        }
         setState({ kind: 'form', message: refusedText(result) });
         return;
       case 'failed':
@@ -124,7 +142,22 @@ export function DeleteAllDataSection({ wipe = defaultWipe }: { wipe?: Wipe }) {
 
   if (state.kind === 'closed') {
     return (
-      <Button label="Delete all data" testID="delete-all-open" onPress={() => setState({ kind: 'form' })} />
+      <Button label="Delete all data" testID="delete-all-open" onPress={open} />
+    );
+  }
+
+  if (state.kind === 'locked') {
+    return (
+      <Section>
+        <ThemedText type="small" style={styles.center} testID="delete-all-locked">
+          {refusedText({ status: 'refused', reason: 'lock-off', retryAfterMs: 0 })}
+        </ThemedText>
+        <Button
+          label="Cancel"
+          testID="delete-all-cancel"
+          onPress={() => setState({ kind: 'closed' })}
+        />
+      </Section>
     );
   }
 

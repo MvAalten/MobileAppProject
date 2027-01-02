@@ -24,6 +24,11 @@ export type WipeDeps = {
   removeFiles(): Promise<void>;
   /** Step `key`: the database key in the secure store. Throws if it cannot be removed. */
   removeKey(): Promise<void>;
+  /**
+   * Called once, only after both steps succeeded. From then on this process must not use the
+   * database again (see `markDatabaseWiped` in `src/db/connection.ts`).
+   */
+  markWiped(): void;
 };
 
 export type WipeInput = { pin: string; phrase: string };
@@ -41,12 +46,14 @@ export type WipeResult =
 
 export type Wipe = {
   wipeAllData(input: WipeInput): Promise<WipeResult>;
+  /** True if the app lock is on. The screen asks this before it shows the PIN pad. */
+  lockEnabled(): Promise<boolean>;
 };
 
 const FILES_FAILED =
   'Deleting the data files failed. The database key was kept, so the data is still encrypted and nothing is readable. Nothing is confirmed deleted; try again.';
 const KEY_FAILED =
-  'The data files were deleted, but the database key could not be removed from the secure store. The remaining data is still encrypted; try again to finish.';
+  'The data files were deleted. Only the database key is left; try again to remove it.';
 const PIN_STEP_FAILED = 'The app lock could not be checked. Nothing was deleted.';
 
 export function createWipe(deps: WipeDeps): Wipe {
@@ -82,6 +89,7 @@ export function createWipe(deps: WipeDeps): Wipe {
     } catch {
       return { status: 'failed', step: 'key', message: KEY_FAILED };
     }
+    deps.markWiped();
     return { status: 'wiped' };
   }
 
@@ -95,5 +103,6 @@ export function createWipe(deps: WipeDeps): Wipe {
         running = false;
       }
     },
+    lockEnabled: () => deps.lockEnabled(),
   };
 }

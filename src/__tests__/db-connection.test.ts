@@ -1,4 +1,10 @@
-import { forgetDatabaseForTests, getDatabase } from '@/db/connection';
+import {
+  DatabaseWipedError,
+  forgetDatabaseForTests,
+  getDatabase,
+  isDatabaseWiped,
+  markDatabaseWiped,
+} from '@/db/connection';
 import type { Database, openDatabase } from '@/db/database';
 import { DatabaseKeyMissingError, type KeyProvider } from '@/db/key-provider';
 
@@ -222,5 +228,40 @@ describe('getDatabase', () => {
     await getDatabase(provider, open);
 
     expect(db.connection.close).not.toHaveBeenCalled();
+  });
+});
+
+describe('after a wipe (markDatabaseWiped)', () => {
+  it('blocks every later use in this process: no reuse, and no reopen that would recreate the file', async () => {
+    const db = makeDatabase();
+    const open = makeOpen().mockResolvedValue(db);
+    const provider = makeProvider();
+    await expect(getDatabase(provider, open)).resolves.toBe(db);
+
+    markDatabaseWiped();
+    expect(isDatabaseWiped()).toBe(true);
+
+    const retryOpen = makeOpen();
+    await expect(getDatabase(provider, retryOpen)).rejects.toBeInstanceOf(DatabaseWipedError);
+    await expect(getDatabase()).rejects.toBeInstanceOf(DatabaseWipedError);
+    // Nothing was opened or read again: no key lookup, no open, and the old connection was not closed.
+    expect(retryOpen).not.toHaveBeenCalled();
+    expect(provider.getKey).toHaveBeenCalledTimes(1);
+    expect(db.connection.close).not.toHaveBeenCalled();
+  });
+
+  it('is a no-op on the shared promise when nothing was open yet, and still blocks', async () => {
+    markDatabaseWiped();
+    const open = makeOpen();
+    await expect(getDatabase(makeProvider(), open)).rejects.toBeInstanceOf(DatabaseWipedError);
+    expect(open).not.toHaveBeenCalled();
+  });
+
+  it('forgetDatabaseForTests (the test restart) clears the wiped state', async () => {
+    markDatabaseWiped();
+    forgetDatabaseForTests();
+    expect(isDatabaseWiped()).toBe(false);
+    const db = makeDatabase();
+    await expect(getDatabase(makeProvider(), makeOpen().mockResolvedValue(db))).resolves.toBe(db);
   });
 });

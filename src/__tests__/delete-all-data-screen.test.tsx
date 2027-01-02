@@ -4,7 +4,7 @@ import { DeleteAllDataSection } from '@/components/delete-all-data';
 import { createWipe, type WipeDeps } from '@/wipe';
 
 // The section's own rules are in wipe-rules.test.ts. Here: the screen gates the confirm button.
-jest.mock('@/db', () => ({ isDatabaseAvailable: true }));
+jest.mock('@/db', () => ({ isDatabaseAvailable: true, isDatabaseWiped: () => false }));
 jest.mock('@/wipe/device', () => ({
   defaultWipe: { wipeAllData: jest.fn() },
   WIPE_PLAN: [
@@ -16,9 +16,10 @@ jest.mock('@/wipe/device', () => ({
 function wipeWith(overrides: Partial<WipeDeps> = {}) {
   const deps: WipeDeps = {
     lockEnabled: async () => true,
-    checkPin: async () => ({ ok: true }),
+    checkPin: jest.fn(async () => ({ ok: true as const })),
     removeFiles: jest.fn(async () => {}),
     removeKey: jest.fn(async () => {}),
+    markWiped: jest.fn(),
     ...overrides,
   };
   return { wipe: createWipe(deps), deps };
@@ -26,6 +27,7 @@ function wipeWith(overrides: Partial<WipeDeps> = {}) {
 
 async function openForm() {
   await fireEvent.press(screen.getByTestId('delete-all-open'));
+  await waitFor(() => expect(screen.getByLabelText('Digit 1')).toBeOnTheScreen());
 }
 
 async function pressDigits(digits: string) {
@@ -83,6 +85,31 @@ describe('Delete all data screen', () => {
     await waitFor(() => expect(screen.getByTestId('delete-all-failed')).toHaveTextContent(/Nothing is confirmed deleted/));
     expect(screen.queryByTestId('delete-all-done')).toBeNull();
     expect(deps.removeKey).not.toHaveBeenCalled();
+  });
+
+  it('with the app lock off: no PIN pad, no confirm, only the turn-on-the-lock message', async () => {
+    const { wipe, deps } = wipeWith({ lockEnabled: async () => false });
+    await render(<DeleteAllDataSection wipe={wipe} />);
+    await fireEvent.press(screen.getByTestId('delete-all-open'));
+
+    await waitFor(() => expect(screen.getByTestId('delete-all-locked')).toHaveTextContent(/Turn on the app lock first/));
+    expect(screen.queryByLabelText('Digit 1')).toBeNull();
+    expect(screen.queryByTestId('delete-all-confirm')).toBeNull();
+    expect(screen.queryByTestId('delete-all-phrase')).toBeNull();
+    expect(deps.checkPin).not.toHaveBeenCalled();
+    expect(deps.removeFiles).not.toHaveBeenCalled();
+  });
+
+  it('after a wipe in this run, shows only the done message (no open, no form)', async () => {
+    const { wipe } = wipeWith();
+    await render(<DeleteAllDataSection wipe={wipe} />);
+    await openForm();
+    await pressDigits('1234');
+    await fireEvent.changeText(screen.getByTestId('delete-all-phrase'), 'DELETE');
+    await fireEvent.press(screen.getByTestId('delete-all-confirm'));
+    await waitFor(() => expect(screen.getByTestId('delete-all-done')).toBeOnTheScreen());
+    expect(screen.queryByTestId('delete-all-open')).toBeNull();
+    expect(screen.queryByTestId('delete-all-confirm')).toBeNull();
   });
 
   it('shows a wrong PIN and keeps the form open', async () => {

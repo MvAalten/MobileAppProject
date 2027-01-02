@@ -1,4 +1,4 @@
-export { getDatabase } from './connection';
+export { DatabaseWipedError, getDatabase, isDatabaseWiped, markDatabaseWiped } from './connection';
 export { DATABASE_NAME, type Database } from './database';
 export { deleteSecret, isDatabaseAvailable, removeDatabaseFiles } from './native';
 export { DatabaseMigrationError, DatabaseOpenError, DatabaseTooNewError } from './errors';
