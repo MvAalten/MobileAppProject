@@ -22,7 +22,7 @@ const { withMainActivity } = require('expo/config-plugins');
 
 const PLUGIN_NAME = 'with-secure-window';
 
-/** Text that marks the line this plugin added (also the idempotency check). */
+/** Text that tags the line this plugin added. The idempotency check looks for FLAG_SECURE itself. */
 const MARKER = `added by plugins/${PLUGIN_NAME}.js`;
 
 /** The statement to insert, per language. The first line of onCreate's body. */
