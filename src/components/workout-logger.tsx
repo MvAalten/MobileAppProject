@@ -13,6 +13,7 @@ import { ThemedView } from '@/components/themed-view';
 import { WorkoutCopyPicker } from '@/components/workout-copy-picker';
 import { WorkoutHistory } from '@/components/workout-history';
 import { WorkoutProgress } from '@/components/workout-progress';
+import { WorkoutSuperset } from '@/components/workout-superset';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import type { Exercise } from '@/exercises';
 import { useTheme } from '@/hooks/use-theme';
@@ -29,6 +30,7 @@ import {
 } from '@/workouts/gym-view-model';
 import { SET_RULES, SET_TYPES, type LoggedExercise, type SetType, type Workout } from '@/workouts/logging';
 import { copyBlockReason } from '@/workouts/copy-view-model';
+import { supersetLabel } from '@/workouts/superset-view-model';
 import type { WorkoutHistoryItem } from '@/workouts/workout-list';
 import { WEIGHT_UNITS, type WeightUnit } from '@/workouts/units';
 
@@ -121,6 +123,8 @@ export function WorkoutLogger() {
                 busy={logger.busy}
                 onOpenEntry={openEntry}
                 onFinish={finish}
+                onGroup={logger.groupSuperset}
+                onUngroup={logger.ungroupSuperset}
               />
             )}
 
@@ -212,6 +216,8 @@ function WorkoutBody({
   busy,
   onOpenEntry,
   onFinish,
+  onGroup,
+  onUngroup,
 }: {
   workout: Workout;
   unit: WeightUnit;
@@ -220,6 +226,8 @@ function WorkoutBody({
   busy: boolean;
   onOpenEntry: (entry: LoggedExercise) => void;
   onFinish: () => void;
+  onGroup: (workoutExerciseIds: string[]) => Promise<boolean>;
+  onUngroup: (group: number) => Promise<boolean>;
 }) {
   const totals = workoutTotals(workout.exercises);
   return (
@@ -235,6 +243,11 @@ function WorkoutBody({
       ) : null}
       {workout.exercises.map((entry) => (
         <View key={entry.id} style={styles.card}>
+          {entry.supersetGroup !== null ? (
+            <ThemedText type="small" themeColor="textSecondary" testID="gym-superset-label">
+              {supersetLabel(entry.supersetGroup)}
+            </ThemedText>
+          ) : null}
           <ThemedText type="smallBold">
             {entry.archived ? `${entry.name} (archived)` : entry.name}
           </ThemedText>
@@ -253,6 +266,7 @@ function WorkoutBody({
           </Pressable>
         </View>
       ))}
+      <WorkoutSuperset entries={workout.exercises} busy={busy} onGroup={onGroup} onUngroup={onUngroup} />
       <Button label="Finish workout" onPress={onFinish} disabled={busy} />
     </View>
   );

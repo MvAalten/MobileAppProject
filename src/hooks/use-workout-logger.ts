@@ -9,6 +9,7 @@ import { getDatabase } from '@/db';
 import { listExercises, type Exercise } from '@/exercises';
 import { acquireWriteGate, releaseWriteGate } from '@/hooks/workout-write-gate';
 import { prefillForNextSet } from '@/workouts/history';
+import { clearSuperset, setSuperset } from '@/workouts/supersets';
 import {
   addExerciseToWorkout,
   finishWorkout,
@@ -60,6 +61,13 @@ export type WorkoutLogger = {
   /** Resolves true when the workout was finished. */
   finish: () => Promise<boolean>;
   changeUnit: (unit: WeightUnit) => Promise<void>;
+  /**
+   * Groups the given entries (in workout order) into a new superset. Resolves true only when the
+   * write succeeded; a refusal sets `error` with the data layer's message and resolves false.
+   */
+  groupSuperset: (workoutExerciseIds: string[]) => Promise<boolean>;
+  /** Removes a superset group. Resolves true only when the write succeeded. */
+  ungroupSuperset: (group: number) => Promise<boolean>;
 };
 
 export function useWorkoutLogger(): WorkoutLogger {
@@ -231,6 +239,40 @@ export function useWorkoutLogger(): WorkoutLogger {
     [attempt, unit],
   );
 
+  const groupSuperset = useCallback(
+    async (workoutExerciseIds: string[]): Promise<boolean> => {
+      if (!workout) return false;
+      const workoutId = workout.id;
+      const written = await once(() =>
+        attempt(async (sql) => {
+          await setSuperset(sql, workoutId, workoutExerciseIds);
+          return true;
+        }),
+      );
+      if (written !== true) return false;
+      await reload();
+      return true;
+    },
+    [attempt, once, reload, workout],
+  );
+
+  const ungroupSuperset = useCallback(
+    async (group: number): Promise<boolean> => {
+      if (!workout) return false;
+      const workoutId = workout.id;
+      const written = await once(() =>
+        attempt(async (sql) => {
+          await clearSuperset(sql, workoutId, group);
+          return true;
+        }),
+      );
+      if (written !== true) return false;
+      await reload();
+      return true;
+    },
+    [attempt, once, reload, workout],
+  );
+
   return {
     ready,
     workout,
@@ -246,5 +288,7 @@ export function useWorkoutLogger(): WorkoutLogger {
     saveSet,
     finish,
     changeUnit,
+    groupSuperset,
+    ungroupSuperset,
   };
 }
