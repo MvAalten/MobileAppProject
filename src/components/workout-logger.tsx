@@ -10,6 +10,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { RestTimer } from '@/components/rest-timer';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
+import { WorkoutHistory } from '@/components/workout-history';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import type { Exercise } from '@/exercises';
 import { useTheme } from '@/hooks/use-theme';
@@ -37,6 +38,8 @@ export function WorkoutLogger() {
   const [draft, setDraft] = useState<SetDraft | null>(null);
   const [picking, setPicking] = useState(false);
   const [query, setQuery] = useState('');
+  /** The History screen is drawn over the Gym screen. The Gym screen stays mounted, so its state is kept. */
+  const [historyOpen, setHistoryOpen] = useState(false);
 
   const workout = logger.workout;
   const activeEntry = workout?.exercises.find((entry) => entry.id === activeEntryId) ?? null;
@@ -75,65 +78,69 @@ export function WorkoutLogger() {
   }
 
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ScrollView contentContainerStyle={styles.content}>
-          <ThemedText type="subtitle" style={styles.centerText}>
-            Gym
-          </ThemedText>
-
-          {!logger.ready ? (
-            <ThemedText themeColor="textSecondary">Loading…</ThemedText>
-          ) : workout === null ? (
-            <Button label="Start workout" onPress={logger.startOrResume} disabled={logger.busy} />
-          ) : (
-            <WorkoutBody
-              workout={workout}
-              unit={logger.unit}
-              restSignal={logger.restSignal}
-              activeEntryId={activeEntryId}
-              busy={logger.busy}
-              onOpenEntry={openEntry}
-              onFinish={finish}
-            />
-          )}
-
-          {logger.error ? (
-            <ThemedText type="smallBold" testID="gym-error" style={styles.centerText}>
-              {logger.error}
+    <>
+      <ThemedView style={[styles.container, historyOpen && styles.hidden]}>
+        <SafeAreaView style={styles.safeArea}>
+          <ScrollView contentContainerStyle={styles.content}>
+            <ThemedText type="subtitle" style={styles.centerText}>
+              Gym
             </ThemedText>
-          ) : null}
+            <Button label="History" onPress={() => setHistoryOpen(true)} disabled={logger.busy} />
 
-          {workout !== null ? (
-            <View style={styles.section}>
-              {picking ? (
-                <ExercisePicker
-                  library={logger.library}
-                  query={query}
-                  onQuery={setQuery}
-                  onPick={addExercise}
-                  onClose={() => setPicking(false)}
-                />
-              ) : (
-                <Button label="Add exercise" onPress={() => setPicking(true)} disabled={logger.busy} />
-              )}
-            </View>
-          ) : null}
+            {!logger.ready ? (
+              <ThemedText themeColor="textSecondary">Loading…</ThemedText>
+            ) : workout === null ? (
+              <Button label="Start workout" onPress={logger.startOrResume} disabled={logger.busy} />
+            ) : (
+              <WorkoutBody
+                workout={workout}
+                unit={logger.unit}
+                restSignal={logger.restSignal}
+                activeEntryId={activeEntryId}
+                busy={logger.busy}
+                onOpenEntry={openEntry}
+                onFinish={finish}
+              />
+            )}
 
-          {workout !== null && activeEntry && draft ? (
-            <SetForm
-              key={activeEntry.id}
-              draft={draft}
-              onChange={setDraft}
-              onUnitChange={logger.changeUnit}
-              onSave={save}
-              busy={logger.busy}
-              exerciseName={activeEntry.name}
-            />
-          ) : null}
-        </ScrollView>
-      </SafeAreaView>
-    </ThemedView>
+            {logger.error ? (
+              <ThemedText type="smallBold" testID="gym-error" style={styles.centerText}>
+                {logger.error}
+              </ThemedText>
+            ) : null}
+
+            {workout !== null ? (
+              <View style={styles.section}>
+                {picking ? (
+                  <ExercisePicker
+                    library={logger.library}
+                    query={query}
+                    onQuery={setQuery}
+                    onPick={addExercise}
+                    onClose={() => setPicking(false)}
+                  />
+                ) : (
+                  <Button label="Add exercise" onPress={() => setPicking(true)} disabled={logger.busy} />
+                )}
+              </View>
+            ) : null}
+
+            {workout !== null && activeEntry && draft ? (
+              <SetForm
+                key={activeEntry.id}
+                draft={draft}
+                onChange={setDraft}
+                onUnitChange={logger.changeUnit}
+                onSave={save}
+                busy={logger.busy}
+                exerciseName={activeEntry.name}
+              />
+            ) : null}
+          </ScrollView>
+        </SafeAreaView>
+      </ThemedView>
+      {historyOpen ? <WorkoutHistory onBack={() => setHistoryOpen(false)} /> : null}
+    </>
   );
 }
 
@@ -353,6 +360,9 @@ const styles = StyleSheet.create({
     flex: 1,
     flexDirection: 'row',
     justifyContent: 'center',
+  },
+  hidden: {
+    display: 'none',
   },
   safeArea: {
     flex: 1,
