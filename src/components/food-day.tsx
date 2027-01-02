@@ -9,6 +9,7 @@ import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { CustomFoods } from '@/components/custom-foods';
+import { MealPresets } from '@/components/meal-presets';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -25,8 +26,10 @@ import {
 
 export function FoodDay() {
   const food = useFoodDay();
-  /** The Custom foods screen is drawn over the Food tab. The Food tab stays mounted, so its state is kept. */
+  /** The Custom foods and Meal presets screens are drawn over the Food tab. The Food tab stays mounted, so its state is kept. */
   const [customOpen, setCustomOpen] = useState(false);
+  const [presetsOpen, setPresetsOpen] = useState(false);
+  const overlayOpen = customOpen || presetsOpen;
 
   /** Closing the custom foods screen re-reads the food list, so the add form shows its changes. */
   const closeCustom = () => {
@@ -34,9 +37,15 @@ export function FoodDay() {
     void food.refresh();
   };
 
+  /** Closing meal presets re-reads the shown day, since a logged preset adds entries to it. */
+  const closePresets = () => {
+    setPresetsOpen(false);
+    void food.refresh();
+  };
+
   return (
     <>
-      <ThemedView style={[styles.container, customOpen && styles.hidden]}>
+      <ThemedView style={[styles.container, overlayOpen && styles.hidden]}>
         <SafeAreaView style={styles.safeArea}>
           <ScrollView contentContainerStyle={styles.content}>
             <ThemedText type="subtitle" style={styles.centerText}>
@@ -47,6 +56,7 @@ export function FoodDay() {
 
             <View style={styles.row}>
               <Button label="Custom foods" onPress={() => setCustomOpen(true)} disabled={food.busy} />
+              <Button label="Meal presets" onPress={() => setPresetsOpen(true)} disabled={food.busy} />
             </View>
 
             {/* If the day did not load, the sections are hidden: an unknown day is not an empty day. */}
@@ -69,6 +79,7 @@ export function FoodDay() {
         </SafeAreaView>
       </ThemedView>
       {customOpen ? <CustomFoods onBack={closeCustom} /> : null}
+      {presetsOpen ? <MealPresets day={food.day} onBack={closePresets} /> : null}
     </>
   );
 }
