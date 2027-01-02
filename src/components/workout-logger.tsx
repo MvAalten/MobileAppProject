@@ -105,7 +105,7 @@ export function WorkoutLogger() {
             </ThemedText>
             <View style={styles.row}>
               <Button label="History" onPress={() => setHistoryOpen(true)} disabled={logger.busy} />
-              <Button label="Progress" onPress={() => setProgressOpen(true)} />
+              <Button label="Progress" onPress={() => setProgressOpen(true)} disabled={logger.busy} />
             </View>
 
             {!logger.ready ? (

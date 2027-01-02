@@ -42,6 +42,7 @@ export function WorkoutProgress({ onBack }: { onBack: () => void }) {
           ) : selected === null ? (
             <ExerciseChooser
               library={progress.library}
+              libraryFailed={progress.error !== null}
               query={progress.query}
               onQuery={progress.setQuery}
               onPick={progress.selectExercise}
@@ -74,11 +75,14 @@ export function WorkoutProgress({ onBack }: { onBack: () => void }) {
 
 function ExerciseChooser({
   library,
+  libraryFailed,
   query,
   onQuery,
   onPick,
 }: {
   library: Progress['library'];
+  /** A failed library read is shown as the error, not as an empty library. */
+  libraryFailed: boolean;
   query: string;
   onQuery: (value: string) => void;
   onPick: (exerciseId: string) => void;
@@ -96,7 +100,7 @@ function ExerciseChooser({
         style={[styles.input, { color: theme.text, backgroundColor: theme.backgroundElement }]}
       />
       {library.length === 0 ? (
-        <ThemedText themeColor="textSecondary">No exercises in the library yet.</ThemedText>
+        libraryFailed ? null : <ThemedText themeColor="textSecondary">No exercises in the library yet.</ThemedText>
       ) : matches.length === 0 ? (
         <ThemedText themeColor="textSecondary">No exercise matches.</ThemedText>
       ) : (
@@ -134,7 +138,7 @@ function ExerciseProgress({
 
   const records = result.records;
   const noRecords = hasNoRecords(records);
-  const rows = seriesRows(result.series, unit);
+  const rows = seriesRows(result.series, unit, result.metric);
 
   return (
     <View style={styles.section}>

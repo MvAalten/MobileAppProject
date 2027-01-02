@@ -69,9 +69,12 @@ export function formatRecordLine(
   return { value: formatRecordValue(key, record, unit), detail };
 }
 
-/** The value of one series point in the chosen unit. All three metrics are weights (volume is a total). */
-export function formatSeriesValue(value: number, unit: WeightUnit): string {
-  return formatWeight(value, unit);
+/**
+ * The value of one series point in the chosen unit. Best 1RM and top weight are weights. Volume is
+ * the total weight lifted (weight times reps summed over the workout), so it says "lifted".
+ */
+export function formatSeriesValue(value: number, unit: WeightUnit, metric: ProgressMetric = 'best1Rm'): string {
+  return metric === 'volume' ? `${formatWeight(value, unit)} lifted` : formatWeight(value, unit);
 }
 
 /**
@@ -105,12 +108,16 @@ export function noSeriesText(metric: ProgressMetric): string {
 export function seriesRows(
   points: readonly ProgressPoint[],
   unit: WeightUnit,
+  metric: ProgressMetric = 'best1Rm',
 ): { key: string; date: string; value: string; percent: number }[] {
-  const percents = barPercents(points.map((point) => point.value));
-  return points.map((point, index) => ({
+  // A workout with no weighted set has a volume of 0 (bodyweight only). It is not a point on the
+  // chart, so it is left out rather than shown as "0 kg".
+  const shown = points.filter((point) => point.value > 0);
+  const percents = barPercents(shown.map((point) => point.value));
+  return shown.map((point, index) => ({
     key: point.workoutId,
     date: progressDate(point.date),
-    value: formatSeriesValue(point.value, unit),
+    value: formatSeriesValue(point.value, unit, metric),
     percent: percents[index] ?? 0,
   }));
 }
