@@ -103,7 +103,7 @@ export function databaseFileExists(name: string): boolean {
 }
 
 /** Folder for the pre-migration backups, inside the app's private files folder. */
-const BACKUP_FOLDER_NAME = 'db-backups';
+export const BACKUP_FOLDER_NAME = 'db-backups';
 
 /**
  * The backup folder (Android: `files/db-backups/`), created if needed.
@@ -121,6 +121,22 @@ function backupFolder(): Directory {
 
 function backupFile(name: string): File {
   return new File(backupFolder(), name);
+}
+
+/**
+ * Delete every database file the app wrote: `name` with its `-wal`, `-shm` and `-journal` files
+ * in op-sqlite's folder, and the whole backup folder (`files/db-backups/`, the pre-migration
+ * copies and their `.tmp` files). Missing files are skipped. Throws on the first deletion that
+ * fails. Only the full wipe calls this (`src/wipe`), and it runs before the key is removed.
+ */
+export function removeDatabaseFiles(name: string): void {
+  const base = `file://${databaseFolder()}`;
+  for (const file of [name, `${name}-wal`, `${name}-shm`, `${name}-journal`]) {
+    const entry = new File(base, file);
+    if (entry.exists) entry.delete();
+  }
+  const backups = new Directory(Paths.document, BACKUP_FOLDER_NAME);
+  if (backups.exists) backups.delete();
 }
 
 /** `file:///a/b%20c/x` -> `/a/b c/x`, for SQL such as ATTACH. */
@@ -192,6 +208,11 @@ export function readSecret(name: string): Promise<string | null> {
 /** Store a secret, replacing any value under the same name. */
 export function writeSecret(name: string, value: string): Promise<void> {
   return databaseSecrets.setItem(name, value);
+}
+
+/** Remove a secret from the database store. Resolves when there was none. */
+export function deleteSecret(name: string): Promise<void> {
+  return databaseSecrets.deleteItem(name);
 }
 
 /**

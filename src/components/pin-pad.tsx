@@ -12,6 +12,8 @@ type PinPadProps = {
   /** Keys do nothing, for example while a PIN is checked or during a wrong-PIN wait. */
   disabled?: boolean;
   submitLabel?: string;
+  /** False: the bottom-right key is an empty spot and there is no submit (the wipe confirms elsewhere). */
+  showSubmit?: boolean;
 };
 
 const ROWS = [
@@ -24,7 +26,14 @@ const ROWS = [
  * A number pad for 4–8 digit PINs. Its own keys instead of a TextInput, so no keyboard app
  * sees or learns the PIN. Shows one dot per digit, never the digits.
  */
-export function PinPad({ value, onChange, onSubmit, disabled = false, submitLabel = 'OK' }: PinPadProps) {
+export function PinPad({
+  value,
+  onChange,
+  onSubmit,
+  disabled = false,
+  submitLabel = 'OK',
+  showSubmit = true,
+}: PinPadProps) {
   const theme = useTheme();
   const canSubmit = !disabled && value.length >= PIN_MIN_LENGTH;
 
@@ -73,7 +82,11 @@ export function PinPad({ value, onChange, onSubmit, disabled = false, submitLabe
       <View style={styles.row}>
         {key('⌫', () => onChange(value.slice(0, -1)), 'Delete digit', !disabled && value.length > 0)}
         {key('0', () => press('0'), 'Digit 0')}
-        {key(submitLabel, onSubmit, submitLabel, canSubmit)}
+        {showSubmit ? (
+          key(submitLabel, onSubmit, submitLabel, canSubmit)
+        ) : (
+          <View style={styles.key} />
+        )}
       </View>
     </View>
   );

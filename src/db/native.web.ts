@@ -41,6 +41,17 @@ export function writeSecret(_name: string, _value: string): Promise<void> {
   return Promise.reject(new Error(UNAVAILABLE));
 }
 
+/** Same name as in `native.ts` (the parity test checks the exports). Web has no backup folder. */
+export const BACKUP_FOLDER_NAME = 'db-backups';
+
+export function deleteSecret(_name: string): Promise<void> {
+  return Promise.reject(new Error(UNAVAILABLE));
+}
+
+export function removeDatabaseFiles(_name: string): void {
+  unavailable();
+}
+
 export function secureRandomBytes(_count: number): Promise<Uint8Array> {
   return Promise.reject(new Error(UNAVAILABLE));
 }
