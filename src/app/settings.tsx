@@ -3,6 +3,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import { AppLockSettings } from '@/components/app-lock-settings';
 import { DeleteAllDataSection } from '@/components/delete-all-data';
+import { DeleteRangeSection } from '@/components/delete-range';
 import { ExportBackupSection } from '@/components/export-backup';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
@@ -24,6 +25,7 @@ export default function SettingsScreen() {
           </ThemedText>
           <AppLockSettings />
           <ExportBackupSection />
+          <DeleteRangeSection />
           <DeleteAllDataSection />
           <ThemedText type="small" themeColor="textSecondary" testID="storage-status">
             {formatStorageStatus(status)}

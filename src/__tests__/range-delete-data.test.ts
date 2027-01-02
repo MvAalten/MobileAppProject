@@ -1,0 +1,277 @@
+import { MIGRATIONS } from '@/db/migrations';
+import { EXERCISE_SEED } from '@/exercises/seed';
+import { insertEntry } from '@/food/diary';
+import { countRange, deleteRange } from '@/range-delete/delete';
+import { RangeDeleteInputError } from '@/range-delete/rules';
+
+import { openMemorySql, type MemorySql } from './helpers/memory-sql';
+
+jest.mock('@/platform', () => {
+  throw new Error('the device platform was loaded by a device-free range-delete module');
+});
+
+// migrate.ts imports the real native module for its default file functions; not used here.
+jest.mock('@/db/native', () => ({ isDatabaseAvailable: true, databaseFiles: {} }));
+
+const EX = EXERCISE_SEED.exercises.map((e) => e.id);
+const ALL = { workouts: true, diary: true } as const;
+
+// Local timestamps built from parts, so the day of each row is the same in every time zone.
+const local = (y: number, m: number, d: number, h = 12, min = 0) => new Date(y, m - 1, d, h, min).toISOString();
+
+async function openApp(): Promise<MemorySql> {
+  const sql = openMemorySql();
+  for (const migration of MIGRATIONS) {
+    await sql.transaction(async (tx) => {
+      await migration.up(tx);
+      await tx.execute(`PRAGMA user_version = ${migration.version}`);
+    });
+  }
+  return sql;
+}
+
+/** One workout with `entries` exercise entries; the sets all go on the first entry. */
+async function addWorkout(
+  sql: MemorySql,
+  id: string,
+  startedAt: string,
+  finishedAt: string | null,
+  sets: number,
+  entries = 1,
+): Promise<void> {
+  await sql.execute('INSERT INTO workouts (id, started_at, finished_at, note, created_at) VALUES (?, ?, ?, NULL, ?)', [
+    id,
+    startedAt,
+    finishedAt,
+    startedAt,
+  ]);
+  for (let e = 0; e < entries; e++) {
+    const entryId = `${id}-e${e}`;
+    await sql.execute(
+      'INSERT INTO workout_exercises (id, workout_id, position, exercise_id, created_at) VALUES (?, ?, ?, ?, ?)',
+      [entryId, id, e, EX[e % EX.length], startedAt],
+    );
+  }
+  for (let s = 0; s < sets; s++) {
+    await sql.execute(
+      `INSERT INTO workout_sets (id, workout_exercise_id, position, set_type, reps, weight_kg, entered_weight, entered_unit,
+                                 duration_seconds, completed_at, created_at)
+       VALUES (?, ?, ?, 'bodyweight', 5, NULL, NULL, NULL, NULL, ?, ?)`,
+      [`${id}-s${s}`, `${id}-e0`, s, startedAt, startedAt],
+    );
+  }
+}
+
+async function addDiary(sql: MemorySql, id: string, day: string, foodId = 'custom-food-1'): Promise<void> {
+  await insertEntry(sql, {
+    id,
+    day,
+    foodId,
+    source: 'custom',
+    grams: 100,
+    portionLabel: null,
+    createdAt: `${day}T12:00:00.000Z`,
+  });
+}
+
+/** Every row of the tables a range delete can touch, sorted, to show what changed. */
+async function snapshot(sql: MemorySql) {
+  const tables = ['workouts', 'workout_exercises', 'workout_sets', 'food_diary_entries', 'exercises'];
+  const out: Record<string, unknown[]> = {};
+  for (const table of tables) out[table] = (await sql.execute(`SELECT * FROM ${table} ORDER BY rowid`)).rows;
+  return out;
+}
+
+async function ids(sql: MemorySql, table: string): Promise<string[]> {
+  return (await sql.execute(`SELECT id FROM ${table} ORDER BY id`)).rows.map((r) => String(r.id));
+}
+
+/**
+ * Fixture for the range 2026-01-01 to 2026-01-31:
+ * - W1 finished 2026-01-01 00:00 (first minute, in), 2 entries, 3 sets
+ * - W2 finished 2026-01-31 23:59 (last minute, in), 1 entry, 1 set
+ * - W3 finished 2025-12-31 23:59 (out, day before)
+ * - W4 finished 2026-02-01 00:00 (out, day after)
+ * - W5 open, started 2026-01-15 (in range but kept)
+ * Diary: 2026-01-01 and 2026-01-31 (in), 2026-01-15 twice (in), 2025-12-31 and 2026-02-01 (out).
+ */
+async function fixture(sql: MemorySql) {
+  await addWorkout(sql, 'W1', local(2026, 1, 1, 0, 0), local(2026, 1, 1, 1, 0), 3, 2);
+  await addWorkout(sql, 'W2', local(2026, 1, 31, 23, 59), local(2026, 2, 1, 0, 10), 1, 1);
+  await addWorkout(sql, 'W3', local(2025, 12, 31, 23, 59), local(2026, 1, 1, 0, 30), 2, 1);
+  await addWorkout(sql, 'W4', local(2026, 2, 1, 0, 0), local(2026, 2, 1, 0, 30), 2, 1);
+  await addWorkout(sql, 'W5', local(2026, 1, 15, 9, 0), null, 2, 1);
+  await addDiary(sql, 'D1', '2026-01-01');
+  await addDiary(sql, 'D2', '2026-01-31');
+  await addDiary(sql, 'D3', '2026-01-15');
+  await addDiary(sql, 'D4', '2026-01-15');
+  await addDiary(sql, 'D5', '2025-12-31');
+  await addDiary(sql, 'D6', '2026-02-01');
+}
+
+const RANGE = { from: '2026-01-01', to: '2026-01-31' };
+
+describe('countRange', () => {
+  it('counts finished workouts, their entries and sets, open workouts kept, and diary entries in the range', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const counts = await countRange(sql, RANGE.from, RANGE.to, ALL);
+    expect(counts).toEqual({
+      workouts: 2,
+      exerciseEntries: 3,
+      sets: 4,
+      diaryEntries: 4,
+      openWorkoutsKept: 1,
+    });
+    sql.close();
+  });
+
+  it('counts only the kinds chosen, and reads nothing', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const before = await snapshot(sql);
+    expect(await countRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false })).toMatchObject({
+      workouts: 2,
+      diaryEntries: 0,
+    });
+    expect(await countRange(sql, RANGE.from, RANGE.to, { workouts: false, diary: true })).toMatchObject({
+      workouts: 0,
+      openWorkoutsKept: 0,
+      diaryEntries: 4,
+    });
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+
+  it('refuses a range that breaks a rule, with the rule as the message', async () => {
+    const sql = await openApp();
+    await expect(countRange(sql, '2026-02-31', '2026-03-01', ALL)).rejects.toThrow(RangeDeleteInputError);
+    await expect(countRange(sql, RANGE.from, RANGE.to, { workouts: false, diary: false })).rejects.toThrow(
+      'Choose workouts, food diary entries, or both.',
+    );
+    sql.close();
+  });
+});
+
+describe('deleteRange: confirmation', () => {
+  it.each([
+    ['no options object', undefined],
+    ['confirm missing', {}],
+    ['confirm false', { confirm: false }],
+    ['confirm the string "true"', { confirm: 'true' }],
+    ['confirm 1', { confirm: 1 }],
+  ])('refuses with %s and changes nothing', async (_label, options) => {
+    const sql = await openApp();
+    await fixture(sql);
+    const before = await snapshot(sql);
+    await expect(
+      deleteRange(sql, RANGE.from, RANGE.to, ALL, options as unknown as { confirm: boolean }),
+    ).rejects.toThrow('Deleting a date range must be confirmed (confirm: true).');
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+
+  it('refuses a bad range with nothing changed', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const before = await snapshot(sql);
+    await expect(deleteRange(sql, '2026-01-31', '2026-01-01', ALL, { confirm: true })).rejects.toThrow(
+      'From must be the same day or before To.',
+    );
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+});
+
+describe('deleteRange: what goes', () => {
+  it('deletes the finished workouts in the range with their entries and sets, and the diary entries in the range', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const result = await deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true });
+    expect(result).toEqual({ workouts: 2, exerciseEntries: 3, sets: 4, diaryEntries: 4, openWorkoutsKept: 1 });
+
+    expect(await ids(sql, 'workouts')).toEqual(['W3', 'W4', 'W5']);
+    expect(await ids(sql, 'food_diary_entries')).toEqual(['D5', 'D6']);
+    expect((await sql.execute('SELECT id FROM workout_exercises WHERE workout_id IN (?, ?)', ['W1', 'W2'])).rows).toEqual([]);
+    expect((await sql.execute("SELECT id FROM workout_sets WHERE id LIKE 'W1-%' OR id LIKE 'W2-%'")).rows).toEqual([]);
+    // W3, W4 and the open W5 keep their sets: 2 + 2 + 2.
+    expect((await sql.execute('SELECT count(*) AS n FROM workout_sets')).rows[0]!.n).toBe(6);
+    sql.close();
+  });
+
+  it('keeps the open workout even when it is in the range', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    await deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true });
+    expect(await ids(sql, 'workouts')).toContain('W5');
+    sql.close();
+  });
+
+  it('deletes only workouts when only workouts are chosen, and leaves the diary alone', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const result = await deleteRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false }, { confirm: true });
+    expect(result.diaryEntries).toBe(0);
+    expect(await ids(sql, 'workouts')).toEqual(['W3', 'W4', 'W5']);
+    expect((await sql.execute('SELECT count(*) AS n FROM food_diary_entries')).rows[0]!.n).toBe(6);
+    sql.close();
+  });
+
+  it('deletes only diary entries when only the diary is chosen, and leaves workouts alone', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const result = await deleteRange(sql, RANGE.from, RANGE.to, { workouts: false, diary: true }, { confirm: true });
+    expect(result).toEqual({ workouts: 0, exerciseEntries: 0, sets: 0, diaryEntries: 4, openWorkoutsKept: 0 });
+    expect(await ids(sql, 'workouts')).toEqual(['W1', 'W2', 'W3', 'W4', 'W5']);
+    expect(await ids(sql, 'food_diary_entries')).toEqual(['D5', 'D6']);
+    sql.close();
+  });
+
+  it('includes a workout on the last minute of the to day and excludes the first minute after it', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    await deleteRange(sql, '2026-01-31', '2026-01-31', { workouts: true, diary: false }, { confirm: true });
+    expect(await ids(sql, 'workouts')).toEqual(['W1', 'W3', 'W4', 'W5']);
+    sql.close();
+  });
+
+  it('deletes a diary entry of an archived (or missing) food exactly as the single delete does', async () => {
+    const sql = await openApp();
+    // 'custom-food-missing' has no row in custom_foods: the single delete does not check the food either.
+    await addDiary(sql, 'DX', '2026-01-10', 'custom-food-missing');
+    const result = await deleteRange(sql, RANGE.from, RANGE.to, { workouts: false, diary: true }, { confirm: true });
+    expect(result.diaryEntries).toBe(1);
+    expect(await ids(sql, 'food_diary_entries')).toEqual([]);
+    sql.close();
+  });
+
+  it('deletes across more rows than one chunk', async () => {
+    const sql = await openApp();
+    for (let i = 0; i < 450; i++) {
+      const day = new Date(2026, 0, 1 + (i % 31), 10, i % 60).toISOString();
+      await addWorkout(sql, `C${String(i).padStart(3, '0')}`, day, day, 1, 1);
+    }
+    const counts = await countRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false });
+    expect(counts.workouts).toBe(450);
+    const result = await deleteRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false }, { confirm: true });
+    expect(result).toMatchObject({ workouts: 450, exerciseEntries: 450, sets: 450 });
+    expect(await ids(sql, 'workouts')).toEqual([]);
+    expect((await sql.execute('SELECT count(*) AS n FROM workout_sets')).rows[0]!.n).toBe(0);
+    sql.close();
+  });
+});
+
+describe('deleteRange: one transaction', () => {
+  it('rolls back the workouts when a later step fails, so nothing is half deleted', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    // Make the diary step fail after the workouts were already deleted in the same transaction.
+    await sql.execute(
+      "CREATE TRIGGER refuse_diary_delete BEFORE DELETE ON food_diary_entries BEGIN SELECT RAISE(ABORT, 'blocked'); END",
+    );
+    const before = await snapshot(sql);
+    await expect(deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true })).rejects.toThrow('blocked');
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+});
