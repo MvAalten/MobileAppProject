@@ -1,7 +1,7 @@
 import { MIGRATIONS } from '@/db/migrations';
 import { EXERCISE_SEED } from '@/exercises/seed';
 import { insertEntry } from '@/food/diary';
-import { countRange, deleteRange } from '@/range-delete/delete';
+import { countRange, deleteRange, snapshotRange, type RangePreviewSnapshot } from '@/range-delete/delete';
 import { emptyCounts, RangeDeleteInputError, type RangeKinds } from '@/range-delete/rules';
 
 import { openMemorySql, type MemorySql } from './helpers/memory-sql';
@@ -111,9 +111,29 @@ async function fixture(sql: MemorySql) {
 
 const RANGE = { from: '2026-01-01', to: '2026-01-31' };
 
-/** The options for a confirmed delete, with the counts a preview of the same range shows right now. */
+/** The options for a confirmed delete, with the preview of the same range as it is right now. */
 async function confirmed(sql: MemorySql, from: string, to: string, kinds: RangeKinds) {
-  return { confirm: true, expected: await countRange(sql, from, to, kinds) };
+  return { confirm: true, expected: await snapshotRange(sql, from, to, kinds) };
+}
+
+/** A preview object for a range that was never previewed (no rows, no counts). Used only to test refusals. */
+function noPreview(from: string, to: string, kinds: RangeKinds): RangePreviewSnapshot {
+  return {
+    from,
+    to,
+    kinds,
+    counts: emptyCounts(),
+    ids: { workouts: [], exerciseEntries: [], sets: [], diaryEntries: [], openWorkoutsKept: [] },
+  };
+}
+
+/** Every `workouts`, `workout_exercises`, `workout_sets` and `food_diary_entries` id, as one sorted list. */
+async function allIds(sql: MemorySql): Promise<string[]> {
+  const out: string[] = [];
+  for (const table of ['workouts', 'workout_exercises', 'workout_sets', 'food_diary_entries']) {
+    out.push(...(await ids(sql, table)).map((id) => `${table}:${id}`));
+  }
+  return out.sort();
 }
 
 describe('countRange', () => {
@@ -181,7 +201,7 @@ describe('deleteRange: confirmation', () => {
     await fixture(sql);
     const before = await snapshot(sql);
     await expect(
-      deleteRange(sql, '2026-01-31', '2026-01-01', ALL, { confirm: true, expected: emptyCounts() }),
+      deleteRange(sql, '2026-01-31', '2026-01-01', ALL, { confirm: true, expected: noPreview('2026-01-31', '2026-01-01', ALL) }),
     ).rejects.toThrow('From must be the same day or before To.');
     expect(await snapshot(sql)).toEqual(before);
     sql.close();
@@ -285,9 +305,9 @@ describe('deleteRange: the counts the user saw', () => {
   it('deletes when the recount equals the previewed counts', async () => {
     const sql = await openApp();
     await fixture(sql);
-    const preview = await countRange(sql, RANGE.from, RANGE.to, ALL);
+    const preview = await snapshotRange(sql, RANGE.from, RANGE.to, ALL);
     const result = await deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true, expected: preview });
-    expect(result).toEqual(preview);
+    expect(result).toEqual(preview.counts);
     expect(await ids(sql, 'food_diary_entries')).toEqual(['D5', 'D6']);
     sql.close();
   });
@@ -295,7 +315,7 @@ describe('deleteRange: the counts the user saw', () => {
   it('refuses when a workout was finished after the preview, and deletes nothing', async () => {
     const sql = await openApp();
     await fixture(sql);
-    const preview = await countRange(sql, RANGE.from, RANGE.to, ALL);
+    const preview = await snapshotRange(sql, RANGE.from, RANGE.to, ALL);
     // W5 is the open workout in the range: finishing it changes the counts (it is no longer kept).
     await sql.execute('UPDATE workouts SET finished_at = ? WHERE id = ?', [local(2026, 1, 15, 10, 0), 'W5']);
     const before = await snapshot(sql);
@@ -309,7 +329,7 @@ describe('deleteRange: the counts the user saw', () => {
   it('refuses when a diary entry was added to the range after the preview, and deletes nothing', async () => {
     const sql = await openApp();
     await fixture(sql);
-    const preview = await countRange(sql, RANGE.from, RANGE.to, ALL);
+    const preview = await snapshotRange(sql, RANGE.from, RANGE.to, ALL);
     await addDiary(sql, 'D7', '2026-01-20');
     const before = await snapshot(sql);
     await expect(deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true, expected: preview })).rejects.toThrow(
@@ -338,7 +358,7 @@ describe('deleteRange: the span limit in the data path', () => {
     const before = await snapshot(sql);
     // 2026-01-01 to 2027-01-02 is 366 days apart: one more than the limit.
     await expect(
-      deleteRange(sql, '2026-01-01', '2027-01-02', ALL, { confirm: true, expected: emptyCounts() }),
+      deleteRange(sql, '2026-01-01', '2027-01-02', ALL, { confirm: true, expected: noPreview('2026-01-01', '2027-01-02', ALL) }),
     ).rejects.toThrow(RangeDeleteInputError);
     expect(await snapshot(sql)).toEqual(before);
     sql.close();
@@ -347,10 +367,155 @@ describe('deleteRange: the span limit in the data path', () => {
   it('accepts a range exactly at the limit (365 days apart)', async () => {
     const sql = await openApp();
     await fixture(sql);
-    const expected = await countRange(sql, '2026-01-01', '2027-01-01', ALL);
+    const expected = await snapshotRange(sql, '2026-01-01', '2027-01-01', ALL);
     await expect(
       deleteRange(sql, '2026-01-01', '2027-01-01', ALL, { confirm: true, expected }),
     ).resolves.toBeDefined();
+    sql.close();
+  });
+});
+
+describe('deleteRange: the rows the user saw, not only the counts', () => {
+  /** Two one-entry, one-set workouts: A in the range, B outside it. Both have the same shape. */
+  async function twinWorkouts(sql: MemorySql) {
+    await addWorkout(sql, 'A', local(2026, 1, 10, 9, 0), local(2026, 1, 10, 10, 0), 1, 1);
+    await addWorkout(sql, 'B', local(2026, 2, 10, 9, 0), local(2026, 2, 10, 10, 0), 1, 1);
+  }
+
+  it('refuses when the counts match but a different workout is in the range, and deletes nothing', async () => {
+    const sql = await openApp();
+    await twinWorkouts(sql);
+    const preview = await snapshotRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false });
+    expect(preview.counts).toMatchObject({ workouts: 1, exerciseEntries: 1, sets: 1 });
+    expect(preview.ids.workouts).toEqual(['A']);
+
+    // B moves into the range and A moves out: one in, one out, the same counts.
+    await sql.execute('UPDATE workouts SET started_at = ?, finished_at = ? WHERE id = ?', [local(2026, 1, 20, 9, 0), local(2026, 1, 20, 10, 0), 'B']);
+    await sql.execute('UPDATE workouts SET started_at = ?, finished_at = ? WHERE id = ?', [local(2026, 2, 20, 9, 0), local(2026, 2, 20, 10, 0), 'A']);
+    expect(await countRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false })).toEqual(preview.counts);
+
+    const before = await snapshot(sql);
+    await expect(
+      deleteRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false }, { confirm: true, expected: preview }),
+    ).rejects.toThrow('The data changed since the preview, so nothing was deleted. Preview the range again.');
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+
+  it('refuses when a diary row swaps its day with another row, keeping the count, and deletes nothing', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const kinds = { workouts: false, diary: true } as const;
+    const preview = await snapshotRange(sql, RANGE.from, RANGE.to, kinds);
+    expect(preview.counts.diaryEntries).toBe(4);
+
+    // D1 (in) moves to 2025-12-30 (out); D5 (out) moves to 2026-01-02 (in). Still four in the range.
+    await sql.execute('UPDATE food_diary_entries SET day = ? WHERE id = ?', ['2025-12-30', 'D1']);
+    await sql.execute('UPDATE food_diary_entries SET day = ? WHERE id = ?', ['2026-01-02', 'D5']);
+    expect((await countRange(sql, RANGE.from, RANGE.to, kinds)).diaryEntries).toBe(4);
+
+    const before = await snapshot(sql);
+    await expect(deleteRange(sql, RANGE.from, RANGE.to, kinds, { confirm: true, expected: preview })).rejects.toThrow(
+      'The data changed since the preview',
+    );
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+
+  it('refuses an expected preview for a different range, even when its counts would match, and deletes nothing', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    // February holds W4 (1 entry, 2 sets) and D6 in the fixture; January holds other rows. Use January's
+    // preview against February's dates: the counts differ here, but the range check must refuse first.
+    const januaryPreview = await snapshotRange(sql, RANGE.from, RANGE.to, ALL);
+    const before = await snapshot(sql);
+    await expect(
+      deleteRange(sql, '2026-02-01', '2026-02-28', ALL, { confirm: true, expected: januaryPreview }),
+    ).rejects.toThrow('The preview is for a different range or different kinds');
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+
+  it('refuses an expected preview for a range with the same counts (an empty range), and deletes nothing', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    // 2024 has no rows: its preview is all zeros. Passing it with January's dates must still be refused.
+    const emptyPreview = await snapshotRange(sql, '2024-01-01', '2024-01-31', ALL);
+    expect(emptyPreview.counts).toEqual(emptyCounts());
+    const before = await snapshot(sql);
+    await expect(
+      deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true, expected: emptyPreview }),
+    ).rejects.toThrow('The preview is for a different range or different kinds');
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+
+  it('refuses an expected preview made for other kinds, and deletes nothing', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const workoutsOnly = await snapshotRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false });
+    const before = await snapshot(sql);
+    await expect(
+      deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true, expected: workoutsOnly }),
+    ).rejects.toThrow('The preview is for a different range or different kinds');
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+
+  it('deletes exactly the previewed rows when nothing changed', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const preview = await snapshotRange(sql, RANGE.from, RANGE.to, ALL);
+    const beforeIds = await allIds(sql);
+    const result = await deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true, expected: preview });
+    expect(result).toEqual(preview.counts);
+
+    const afterIds = await allIds(sql);
+    const deletedIds = beforeIds.filter((id) => !afterIds.includes(id));
+    const expectedDeleted = [
+      ...preview.ids.sets.map((id) => `workout_sets:${id}`),
+      ...preview.ids.exerciseEntries.map((id) => `workout_exercises:${id}`),
+      ...preview.ids.workouts.map((id) => `workouts:${id}`),
+      ...preview.ids.diaryEntries.map((id) => `food_diary_entries:${id}`),
+    ].sort();
+    expect(deletedIds).toEqual(expectedDeleted);
+    sql.close();
+  });
+
+  it('recounts inside the transaction: every read happens after BEGIN and before the first DELETE', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const preview = await snapshotRange(sql, RANGE.from, RANGE.to, ALL);
+
+    const log: string[] = [];
+    // A spy connection: the outer connection is never used, and each statement inside the transaction is logged.
+    const spy = {
+      execute: (text: string, params?: (string | number | null)[]) => {
+        log.push(`OUTSIDE ${text.trim().split(/\s+/)[0]}`);
+        return sql.execute(text, params);
+      },
+      transaction: (fn: (tx: MemorySql) => Promise<void>) =>
+        sql.transaction(async (tx) => {
+          log.push('BEGIN');
+          await fn({
+            ...tx,
+            execute: (text, params) => {
+              log.push(text.trim().split(/\s+/)[0]!);
+              return tx.execute(text, params);
+            },
+          } as MemorySql);
+        }),
+    };
+
+    await deleteRange(spy, RANGE.from, RANGE.to, ALL, { confirm: true, expected: preview });
+
+    expect(log.some((entry) => entry.startsWith('OUTSIDE'))).toBe(false);
+    expect(log[0]).toBe('BEGIN');
+    const firstDelete = log.indexOf('DELETE');
+    expect(firstDelete).toBeGreaterThan(0);
+    const recountBeforeDelete = log.slice(0, firstDelete).filter((entry) => entry === 'SELECT');
+    expect(recountBeforeDelete.length).toBeGreaterThan(0);
+    expect(log.slice(firstDelete).every((entry) => entry === 'DELETE')).toBe(true);
     sql.close();
   });
 });

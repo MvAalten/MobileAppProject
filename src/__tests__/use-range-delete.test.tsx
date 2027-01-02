@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from '@testing-library/react-native';
 import { MIGRATIONS } from '@/db/migrations';
 import { insertEntry } from '@/food/diary';
 import { useRangeDelete } from '@/hooks/use-range-delete';
-import { countRange, deleteRange } from '@/range-delete/delete';
+import { deleteRange, snapshotRange } from '@/range-delete/delete';
 
 import { openMemorySql, type MemorySql } from './helpers/memory-sql';
 
@@ -16,7 +16,7 @@ jest.mock('@/db', () => ({
 }));
 jest.mock('@/range-delete/delete', () => {
   const actual = jest.requireActual('@/range-delete/delete');
-  return { ...actual, countRange: jest.fn(actual.countRange), deleteRange: jest.fn(actual.deleteRange) };
+  return { ...actual, snapshotRange: jest.fn(actual.snapshotRange), deleteRange: jest.fn(actual.deleteRange) };
 });
 
 const actual = jest.requireActual<typeof import('@/range-delete/delete')>('@/range-delete/delete');
@@ -112,9 +112,9 @@ describe('useRangeDelete: stale preview guard', () => {
     const gate = new Promise<void>((resolve) => {
       release = resolve;
     });
-    (countRange as jest.Mock).mockImplementationOnce(async (sql, from, to, kinds) => {
+    (snapshotRange as jest.Mock).mockImplementationOnce(async (sql, from, to, kinds) => {
       await gate;
-      return actual.countRange(sql, from, to, kinds);
+      return actual.snapshotRange(sql, from, to, kinds);
     });
 
     let pending!: Promise<void>;

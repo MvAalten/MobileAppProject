@@ -9,17 +9,19 @@
  * - The phrase is checked here, not only in the UI: a wrong phrase returns false and deletes nothing.
  * - Any change to the fields clears the preview (and the result and error). A preview that finishes
  *   after a change, or after a newer preview started, is discarded instead of shown.
- * - The delete is bound to the counts the user saw: the previewed counts are passed to `deleteRange`,
- *   which recounts inside its transaction and deletes only when every count is equal. If the data
- *   changed since the preview (a workout finished, a diary row added or removed), it deletes nothing and
- *   the error asks the user to preview again. The preview is cleared after a failed delete for this reason.
+ * - The delete is bound to the rows the user saw: the preview snapshot (range, kinds, counts and the exact
+ *   row ids) is passed to `deleteRange`, which recomputes the ids inside its transaction and deletes only
+ *   when they equal the previewed ids. The delete removes exactly the rows in the preview, or nothing. If
+ *   the data changed since the preview (a workout moved in or out of the range, a diary row added,
+ *   removed or moved), it deletes nothing and the error asks the user to preview again. The preview is
+ *   cleared after a failed delete for this reason.
  * - Not guaranteed: protection against other writers outside this app connection. The recount and the
  *   delete share one transaction on the app connection; that is the whole of the check.
  */
 import { useCallback, useRef, useState } from 'react';
 
 import { getDatabase } from '@/db';
-import { countRange, deleteRange } from '@/range-delete/delete';
+import { deleteRange, snapshotRange, type RangePreviewSnapshot } from '@/range-delete/delete';
 import {
   checkRange,
   phraseMatches,
@@ -38,6 +40,8 @@ export type RangePreview = {
   counts: RangeCounts;
   /** The confirmation text for these counts. */
   confirmText: string;
+  /** The exact rows this preview selected. The delete is bound to them. */
+  snapshot: RangePreviewSnapshot;
 };
 
 export type RangeDeleteState = {
@@ -106,13 +110,14 @@ export function useRangeDelete(): RangeDeleteState {
         const isCurrent = () => request === requestRef.current;
         try {
           const sql = (await getDatabase()).connection;
-          const counts = await countRange(sql, checked.range.from, checked.range.to, checked.kinds);
+          const snapshot = await snapshotRange(sql, checked.range.from, checked.range.to, checked.kinds);
           if (!isCurrent()) return;
           setPreview({
             range: checked.range,
             kinds: checked.kinds,
-            counts,
-            confirmText: rangeConfirmText(checked.range, counts),
+            counts: snapshot.counts,
+            confirmText: rangeConfirmText(checked.range, snapshot.counts),
+            snapshot,
           });
         } catch (caught) {
           if (!isCurrent()) return;
@@ -136,7 +141,7 @@ export function useRangeDelete(): RangeDeleteState {
           const sql = (await getDatabase()).connection;
           const deleted = await deleteRange(sql, shown.range.from, shown.range.to, shown.kinds, {
             confirm: true,
-            expected: shown.counts,
+            expected: shown.snapshot,
           });
           setPreview(null);
           setError(null);
