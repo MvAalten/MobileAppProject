@@ -4,6 +4,7 @@ import {
   getDatabase,
   isDatabaseWiped,
   markDatabaseWiped,
+  waitForPendingOpen,
 } from '@/db/connection';
 import type { Database, openDatabase } from '@/db/database';
 import { DatabaseKeyMissingError, type KeyProvider } from '@/db/key-provider';
@@ -218,6 +219,7 @@ describe('getDatabase', () => {
 
   it('never closes the shared connection, on reuse, concurrency, failure or forgetting', async () => {
     const db = makeDatabase();
+    const inner = db.connection;
     const open = makeOpen().mockRejectedValueOnce(new Error('x')).mockResolvedValue(db);
     const provider = makeProvider();
 
@@ -227,13 +229,14 @@ describe('getDatabase', () => {
     forgetDatabaseForTests();
     await getDatabase(provider, open);
 
-    expect(db.connection.close).not.toHaveBeenCalled();
+    expect(inner.close).not.toHaveBeenCalled();
   });
 });
 
 describe('after a wipe (markDatabaseWiped)', () => {
   it('blocks every later use in this process: no reuse, and no reopen that would recreate the file', async () => {
     const db = makeDatabase();
+    const inner = db.connection;
     const open = makeOpen().mockResolvedValue(db);
     const provider = makeProvider();
     await expect(getDatabase(provider, open)).resolves.toBe(db);
@@ -247,7 +250,7 @@ describe('after a wipe (markDatabaseWiped)', () => {
     // Nothing was opened or read again: no key lookup, no open, and the old connection was not closed.
     expect(retryOpen).not.toHaveBeenCalled();
     expect(provider.getKey).toHaveBeenCalledTimes(1);
-    expect(db.connection.close).not.toHaveBeenCalled();
+    expect(inner.close).not.toHaveBeenCalled();
   });
 
   it('is a no-op on the shared promise when nothing was open yet, and still blocks', async () => {
@@ -263,5 +266,98 @@ describe('after a wipe (markDatabaseWiped)', () => {
     expect(isDatabaseWiped()).toBe(false);
     const db = makeDatabase();
     await expect(getDatabase(makeProvider(), makeOpen().mockResolvedValue(db))).resolves.toBe(db);
+  });
+
+  it('a connection obtained before the wipe rejects execute and transaction after it, without reaching the native layer', async () => {
+    const db = makeDatabase();
+    const inner = db.connection;
+    inner.execute.mockResolvedValue({ rows: [] });
+    const provider = makeProvider();
+    const held = (await getDatabase(provider, makeOpen().mockResolvedValue(db))).connection;
+
+    await expect(held.execute('SELECT 1')).resolves.toEqual({ rows: [] });
+    expect(inner.execute).toHaveBeenCalledTimes(1);
+
+    markDatabaseWiped();
+    await expect(held.execute('SELECT 1')).rejects.toBeInstanceOf(DatabaseWipedError);
+    await expect(held.transaction(async () => undefined)).rejects.toBeInstanceOf(DatabaseWipedError);
+    expect(inner.execute).toHaveBeenCalledTimes(1);
+    expect(inner.transaction).not.toHaveBeenCalled();
+    expect(inner.close).not.toHaveBeenCalled();
+  });
+
+  it('a transaction that was already running cannot run SQL after the wipe', async () => {
+    const db = makeDatabase();
+    const inner = db.connection;
+    const innerTx = { execute: jest.fn(async () => ({ rows: [] })) };
+    let startTransaction!: () => void;
+    const go = new Promise<void>((resolve) => {
+      startTransaction = resolve;
+    });
+    inner.transaction = jest.fn(async (fn: (tx: typeof innerTx) => Promise<void>) => {
+      await go;
+      await fn(innerTx);
+    });
+    const held = (await getDatabase(makeProvider(), makeOpen().mockResolvedValue(db))).connection;
+
+    let callbackError: unknown;
+    const running = held.transaction(async (tx) => {
+      try {
+        await tx.execute('UPDATE t SET x = 1');
+      } catch (error) {
+        callbackError = error;
+      }
+    });
+    markDatabaseWiped();
+    startTransaction();
+    await running;
+
+    expect(callbackError).toBeInstanceOf(DatabaseWipedError);
+    expect(innerTx.execute).not.toHaveBeenCalled();
+  });
+
+  it('waitForPendingOpen waits for a running open to settle, and ignores its failure', async () => {
+    let failOpen!: (error: Error) => void;
+    const open = makeOpen(() => new Promise<Database>((_, reject) => (failOpen = reject)));
+    const first = getDatabase(makeProvider(), open);
+    const firstSettled = first.catch(() => undefined);
+    await settle();
+
+    markDatabaseWiped();
+    let waited = false;
+    const waiter = waitForPendingOpen().then(() => {
+      waited = true;
+    });
+    await settle();
+    expect(waited).toBe(false);
+
+    failOpen(new Error('open failed'));
+    await expect(waiter).resolves.toBeUndefined();
+    await firstSettled;
+    expect(waited).toBe(true);
+  });
+
+  it('waitForPendingOpen resolves at once when no open is running', async () => {
+    await expect(waitForPendingOpen()).resolves.toBeUndefined();
+    const db = makeDatabase();
+    await getDatabase(makeProvider(), makeOpen().mockResolvedValue(db));
+    await expect(waitForPendingOpen()).resolves.toBeUndefined();
+  });
+
+  it('a wipe does not persist: after a fresh module load (a restart) the database is usable again', async () => {
+    markDatabaseWiped();
+    expect(isDatabaseWiped()).toBe(true);
+
+    // A fresh module graph, as after a restart. The flag lives in module state, so it is gone.
+    let restarted!: typeof import('@/db/connection');
+    jest.isolateModules(() => {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      restarted = require('@/db/connection') as typeof import('@/db/connection');
+    });
+    expect(restarted.isDatabaseWiped()).toBe(false);
+    const db = makeDatabase();
+    await expect(restarted.getDatabase(makeProvider(), makeOpen().mockResolvedValue(db))).resolves.toMatchObject({
+      schemaVersion: 1,
+    });
   });
 });

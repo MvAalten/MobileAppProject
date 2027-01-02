@@ -8,7 +8,7 @@ import { useTheme } from '@/hooks/use-theme';
 import { formatWait } from '@/lock/format';
 import { PIN_MAX_LENGTH, PIN_MIN_LENGTH } from '@/lock';
 import { isDatabaseAvailable, isDatabaseWiped } from '@/db';
-import { phraseMatches, WIPE_PHRASE, type Wipe, type WipeResult } from '@/wipe';
+import { phraseMatches, WIPE_PHRASE, WIPE_SUCCESS_MESSAGE, type Wipe, type WipeResult } from '@/wipe';
 import { defaultWipe, WIPE_PLAN } from '@/wipe/device';
 
 type State =
@@ -17,7 +17,12 @@ type State =
   | { kind: 'form'; message?: string }
   | { kind: 'deleting' }
   | { kind: 'done' }
+  /** Opened after a wipe in this run: the database is blocked until the app restarts. */
+  | { kind: 'restart' }
   | { kind: 'failed'; message: string };
+
+const RESTART_MESSAGE =
+  'The database was wiped in this run. Close the app completely and open it again before using it.';
 
 const WARNING =
   'This permanently deletes all data in the app database: workouts, food and meal entries, custom foods and presets. It cannot be undone. It removes the database file fitness.db with its -wal, -shm and -journal files; the db-backups folder (copies made before each database upgrade, and their temp files); the temp files in cache/tmp; and unfinished backup copies in the cache. Then it removes the database key from the secure store. Your app lock PIN stays on and is not deleted. Backups you exported to a folder you chose are not touched; remove those yourself.';
@@ -81,8 +86,8 @@ function Section({ children }: { children: ReactNode }) {
  */
 export function DeleteAllDataSection({ wipe = defaultWipe }: { wipe?: Wipe }) {
   const theme = useTheme();
-  // After a wipe in this run the database is gone for good: show only the result, no actions.
-  const [state, setState] = useState<State>(() => (isDatabaseWiped() ? { kind: 'done' } : { kind: 'closed' }));
+  // After a wipe in this run the database is blocked until restart: show only the message, no actions.
+  const [state, setState] = useState<State>(() => (isDatabaseWiped() ? { kind: 'restart' } : { kind: 'closed' }));
   const [pin, setPin] = useState('');
   const [phrase, setPhrase] = useState('');
 
@@ -175,19 +180,32 @@ export function DeleteAllDataSection({ wipe = defaultWipe }: { wipe?: Wipe }) {
     return (
       <Section>
         <ThemedText type="small" style={styles.center} testID="delete-all-done">
-          All data was deleted. Close the app completely and open it again to start with an empty database.
+          {WIPE_SUCCESS_MESSAGE}
+        </ThemedText>
+      </Section>
+    );
+  }
+
+  if (state.kind === 'restart') {
+    return (
+      <Section>
+        <ThemedText type="small" style={styles.center} testID="delete-all-restart">
+          {RESTART_MESSAGE}
         </ThemedText>
       </Section>
     );
   }
 
   if (state.kind === 'failed') {
+    // Once the wipe has blocked the database, a retry needs a restart first: no Back to the form.
     return (
       <Section>
         <ThemedText type="small" style={styles.center} testID="delete-all-failed">
           {state.message}
         </ThemedText>
-        <Button label="Back" testID="delete-all-back" onPress={() => setState({ kind: 'form' })} />
+        {isDatabaseWiped() ? null : (
+          <Button label="Back" testID="delete-all-back" onPress={() => setState({ kind: 'form' })} />
+        )}
       </Section>
     );
   }

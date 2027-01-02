@@ -5,7 +5,14 @@
  * imports no device module itself.
  */
 import { files } from '@/platform';
-import { DATABASE_NAME, deleteSecret, KEY_ITEM_NAME, markDatabaseWiped, removeDatabaseFiles } from '@/db';
+import {
+  DATABASE_NAME,
+  deleteSecret,
+  KEY_ITEM_NAME,
+  markDatabaseWiped,
+  removeDatabaseFiles,
+  waitForPendingOpen,
+} from '@/db';
 import { BACKUP_FOLDER_NAME } from '@/db/native';
 import { deleteTempFile, listTempFiles } from '@/backup/native';
 import { SNAPSHOT_FILE_PREFIX } from '@/backup/snapshot';
@@ -38,6 +45,7 @@ async function removeFiles(): Promise<void> {
 export const defaultWipe = createWipe({
   lockEnabled: async () => (await defaultAppLock.getStatus()).enabled,
   checkPin: (pin) => defaultAppLock.checkPin(pin),
+  awaitPendingOpen: waitForPendingOpen,
   removeFiles,
   removeKey: () => deleteSecret(KEY_ITEM_NAME),
   markWiped: markDatabaseWiped,

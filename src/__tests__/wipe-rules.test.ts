@@ -35,6 +35,9 @@ function fakeDeps(overrides: Partial<WipeDeps> = {}) {
       calls.push('checkPin');
       return { ok: true as const };
     }),
+    awaitPendingOpen: jest.fn(async () => {
+      calls.push('awaitPendingOpen');
+    }),
     removeFiles: jest.fn(async () => {
       calls.push('removeFiles');
     }),
@@ -114,32 +117,58 @@ describe('refusals: nothing is removed', () => {
 });
 
 describe('the run', () => {
-  it('removes the files, then the key, in that order, and reports wiped', async () => {
+  it('blocks the database, then waits for an open, then removes the files, then the key', async () => {
     const { deps, calls } = fakeDeps();
     const result = await createWipe(deps).wipeAllData(RIGHT);
     expect(result).toEqual({ status: 'wiped' });
-    expect(calls).toEqual(['lockEnabled', 'checkPin', 'removeFiles', 'removeKey', 'markWiped']);
+    expect(calls).toEqual([
+      'lockEnabled',
+      'checkPin',
+      'markWiped',
+      'awaitPendingOpen',
+      'removeFiles',
+      'removeKey',
+    ]);
   });
 
-  it('marks the database wiped only after both steps succeed, never on a failed step', async () => {
-    const failFiles = fakeDeps({
+  it('blocks the database before the file step starts, even when that step fails', async () => {
+    const { deps, calls } = fakeDeps({
       removeFiles: async () => {
+        calls.push('removeFiles');
         throw new Error('disk error');
       },
     });
-    await createWipe(failFiles.deps).wipeAllData(RIGHT);
-    expect(failFiles.deps.markWiped).not.toHaveBeenCalled();
-
-    const failKey = fakeDeps({
-      removeKey: async () => {
-        throw new Error('keystore busy');
-      },
-    });
-    await createWipe(failKey.deps).wipeAllData(RIGHT);
-    expect(failKey.deps.markWiped).not.toHaveBeenCalled();
+    await createWipe(deps).wipeAllData(RIGHT);
+    expect(calls.indexOf('markWiped')).toBeGreaterThan(-1);
+    expect(calls.indexOf('markWiped')).toBeLessThan(calls.indexOf('removeFiles'));
+    expect(deps.markWiped).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the database usable and says so when only the key step fails', async () => {
+  it('waits for a pending open to settle before the files are removed', async () => {
+    let settleOpen!: () => void;
+    const openSettled = new Promise<void>((resolve) => {
+      settleOpen = resolve;
+    });
+    const events: string[] = [];
+    const { deps } = fakeDeps({
+      awaitPendingOpen: jest.fn(async () => {
+        events.push('wait-start');
+        await openSettled;
+        events.push('wait-done');
+      }),
+      removeFiles: jest.fn(async () => {
+        events.push('removeFiles');
+      }),
+    });
+    const run = createWipe(deps).wipeAllData(RIGHT);
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(events).toEqual(['wait-start']);
+    settleOpen();
+    await run;
+    expect(events).toEqual(['wait-start', 'wait-done', 'removeFiles']);
+  });
+
+  it('after a key-step failure the database stays blocked: it tells the user to restart, and a retry removes nothing', async () => {
     const { deps } = fakeDeps({
       removeKey: async () => {
         throw new Error('keystore busy');
@@ -147,7 +176,41 @@ describe('the run', () => {
     });
     const result = await createWipe(deps).wipeAllData(RIGHT);
     if (result.status !== 'failed') throw new Error('expected a failure');
-    expect(result.message).toBe('The data files were deleted. Only the database key is left; try again to remove it.');
+    expect(result.message).toBe(
+      'The data files were deleted. Only the database key is left. Close and reopen the app, then try again to remove it.',
+    );
+    expect(deps.markWiped).toHaveBeenCalledTimes(1);
+  });
+
+  it('a file-step failure after the block says the wipe did not finish and keeps the key', async () => {
+    const { deps } = fakeDeps({
+      removeFiles: async () => {
+        throw new Error('disk error at /data/fitness.db');
+      },
+    });
+    const result = await createWipe(deps).wipeAllData(RIGHT);
+    if (result.status !== 'failed') throw new Error('expected a failure');
+    expect(result).toMatchObject({ step: 'files' });
+    expect(result.message).toBe(
+      'The wipe did not finish. Close and reopen the app, then try again. Nothing was confirmed deleted.',
+    );
+    expect(result.message).not.toContain('disk error');
+    expect(deps.removeKey).not.toHaveBeenCalled();
+  });
+
+  it('refuses a second wipe in the same process after the block, without checking the PIN or removing anything', async () => {
+    const { deps } = fakeDeps({
+      removeFiles: jest.fn(async () => {
+        throw new Error('disk error');
+      }),
+    });
+    const wipe = createWipe(deps);
+    await wipe.wipeAllData(RIGHT);
+    const again = await wipe.wipeAllData(RIGHT);
+    expect(again).toMatchObject({ status: 'failed', step: 'files' });
+    expect(deps.checkPin).toHaveBeenCalledTimes(1);
+    expect(deps.removeFiles).toHaveBeenCalledTimes(1);
+    expect(deps.markWiped).toHaveBeenCalledTimes(1);
   });
 
   it('keeps the key when the file step fails, and says which step failed', async () => {
@@ -161,26 +224,8 @@ describe('the run', () => {
     expect(deps.removeKey).not.toHaveBeenCalled();
     // The message says nothing was confirmed deleted, and does not repeat the raw error.
     if (result.status !== 'failed') throw new Error('expected a failure');
-    expect(result.message).toMatch(/Nothing is confirmed deleted/);
+    expect(result.message).toMatch(/Nothing was confirmed deleted/);
     expect(result.message).not.toContain('disk error');
-  });
-
-  it('reports the key step when only the key removal fails, so a retry can finish', async () => {
-    let keyCalls = 0;
-    const { deps } = fakeDeps({
-      removeKey: async () => {
-        keyCalls += 1;
-        if (keyCalls === 1) throw new Error('keystore busy');
-      },
-    });
-    const wipe = createWipe(deps);
-    const first = await wipe.wipeAllData(RIGHT);
-    expect(first).toMatchObject({ status: 'failed', step: 'key' });
-    expect(deps.removeFiles).toHaveBeenCalledTimes(1);
-
-    const retry = await wipe.wipeAllData(RIGHT);
-    expect(retry).toEqual({ status: 'wiped' });
-    expect(deps.removeFiles).toHaveBeenCalledTimes(2);
   });
 
   it('fails at the pin step when the PIN cannot be checked, and removes nothing', async () => {
@@ -217,5 +262,6 @@ describe('the run', () => {
     expect(await first).toEqual({ status: 'wiped' });
     expect(deps.removeFiles).toHaveBeenCalledTimes(1);
     expect(deps.removeKey).toHaveBeenCalledTimes(1);
+    expect(deps.markWiped).toHaveBeenCalledTimes(1);
   });
 });
