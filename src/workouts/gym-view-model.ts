@@ -145,10 +145,20 @@ export function formatVolume(volumeKg: number, unit: WeightUnit): string {
   return `${displayWeight(volumeKg, unit)} ${unit}`;
 }
 
+/**
+ * The weight number for a set in the chosen unit. When the chosen unit is the unit the user entered,
+ * the entered value is shown as typed: kg rounds lbs to 0.01 kg for storage, and converting back
+ * would show 135 lbs as 134.99. Otherwise the stored kg is converted for display.
+ */
+function weightText(set: LoggedSet, unit: WeightUnit): number {
+  if (set.enteredWeight !== null && set.enteredUnit === unit) return set.enteredWeight;
+  return displayWeight(set.weightKg ?? 0, unit);
+}
+
 /** One line for a logged set, such as "62.5 kg × 8" or "Drop set: 40 kg × 10". */
 export function formatSetLine(set: LoggedSet, unit: WeightUnit): string {
   const parts: string[] = [];
-  if (set.weightKg !== null) parts.push(`${displayWeight(set.weightKg, unit)} ${unit}`);
+  if (set.weightKg !== null) parts.push(`${weightText(set, unit)} ${unit}`);
   if (set.reps !== null) parts.push(set.weightKg !== null ? `× ${set.reps}` : `${set.reps} reps`);
   if (set.durationSeconds !== null) parts.push(`${set.durationSeconds} s`);
   const body = parts.length > 0 ? parts.join(' ') : SET_TYPE_LABELS[set.setType];

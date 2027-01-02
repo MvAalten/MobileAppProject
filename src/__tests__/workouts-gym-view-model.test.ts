@@ -183,6 +183,12 @@ describe('formatVolume and formatSetLine', () => {
     expect(formatSetLine(set(), 'lbs')).toBe('137.79 lbs × 8');
   });
 
+  it('shows an lbs set in lbs as typed, not as the kg round trip (135 lbs is stored as 61.23 kg)', () => {
+    const typed = set({ weightKg: 61.23, enteredWeight: 135, enteredUnit: 'lbs', reps: 5 });
+    expect(formatSetLine(typed, 'lbs')).toBe('135 lbs × 5');
+    expect(formatSetLine(typed, 'kg')).toBe('61.23 kg × 5');
+  });
+
   it('names a non-normal set type and shows reps only for bodyweight', () => {
     expect(formatSetLine(set({ setType: 'dropset', weightKg: 40, enteredWeight: 40, reps: 10 }), 'kg')).toBe(
       'Drop set: 40 kg × 10',
