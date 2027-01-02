@@ -12,6 +12,7 @@
     },
     "android": {
       "package": "com.mvaalten.healthapp",
+      "allowBackup": false,
       "adaptiveIcon": {
         "backgroundColor": "#E6F4FE",
         "foregroundImage": "./assets/images/android-icon-foreground.png",
@@ -41,10 +42,11 @@
       "expo-status-bar",
       "./plugins/with-no-internet-release.js",
       "./plugins/with-secure-window.js",
+      "./plugins/with-no-backup.js",
       [
         "expo-secure-store",
         {
-          "configureAndroidBackup": true,
+          "configureAndroidBackup": false,
           "faceIDPermission": false
         }
       ]

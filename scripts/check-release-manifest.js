@@ -66,10 +66,11 @@ async function runPluginMod(plugin, androidRoot) {
 }
 
 /**
- * Minimal well-formedness check: one <manifest> root and balanced tags.
- * Returns an error string or null. Enough for this small generated file.
+ * Minimal well-formedness check: one root element named `rootName` and balanced tags.
+ * Returns an error string or null. Enough for small generated files like this one
+ * (scripts/check-no-backup.js uses it for the backup rule files).
  */
-function xmlStructureProblem(xml) {
+function xmlStructureProblem(xml, rootName = 'manifest') {
   const body = xml
     // \uFEFF is a byte order mark; written as an escape so it stays visible.
     .replace(/^\uFEFF?\s*<\?xml[^?]*\?>/, '')
@@ -95,7 +96,7 @@ function xmlStructureProblem(xml) {
   if (body.slice(pos).trim() !== '') return 'malformed or trailing content';
   if (stack.length) return `unclosed <${stack[stack.length - 1]}>`;
   if (roots !== 1) return `expected 1 root element, found ${roots}`;
-  if (!/^<manifest[\s>]/.test(body)) return 'root element is not <manifest>';
+  if (!new RegExp(`^<${rootName}[\\s/>]`).test(body)) return `root element is not <${rootName}>`;
   return null;
 }
 
