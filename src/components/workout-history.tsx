@@ -140,7 +140,7 @@ function WorkoutDetail({ workout, history }: { workout: Workout; history: Histor
   return (
     <View style={styles.section}>
       <ThemedText type="smallBold" style={styles.centerText}>
-        {`${historyTitle(workout.startedAt)}${workout.finishedAt === null ? ' · Open' : ''}`}
+        {`${historyTitle(workout.startedAt)}${historyStatus(workout.finishedAt) === 'open' ? ' · Open' : ''}`}
       </ThemedText>
       <ThemedText themeColor="textSecondary" style={styles.centerText} testID="history-totals">
         {`${totals.exerciseCount} exercises · ${totals.setCount} sets · ${formatVolume(totals.volumeKg, history.unit)}`}
