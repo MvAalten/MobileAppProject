@@ -20,7 +20,7 @@ export type Database = {
  * Open or create `fitness.db`, encrypted with `key` (64 hex characters, used as a
  * raw SQLCipher key). Then, in order: set a 5 s busy timeout, check that SQLCipher
  * reports a `cipher_version`, read `sqlite_master` (fails with a wrong key or a
- * plaintext file), switch to WAL, and run the schema migrations (`migrate.ts`: backup
+ * plaintext file), set `temp_store = MEMORY`, switch to WAL, and run the schema migrations (`migrate.ts`: backup
  * copy first, one transaction per migration). A plaintext `fitness.db` is rejected, never
  * migrated or deleted. If any step fails, the connection is closed and a
  * DatabaseOpenError (or its subclass DatabaseTooNewError or DatabaseMigrationError) is
@@ -64,6 +64,12 @@ export async function openDatabase(key: string, migrations: MigrateOptions = {})
         { cause: error },
       );
     }
+
+    // Temp tables, indexes and sort or join spill stay in RAM, never in a file on disk. This is
+    // per connection, so it is set on every open. op-sqlite already compiles SQLCipher with
+    // SQLITE_TEMP_STORE=3 (android/CMakeLists.txt), which keeps temp data in memory too; this
+    // line states the same rule in the app.
+    await connection.execute('PRAGMA temp_store = MEMORY');
 
     // WAL is the usual mode for an app database. On a new, empty database this
     // also writes the first (encrypted) page, so the file is never left empty.

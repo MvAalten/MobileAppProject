@@ -40,6 +40,7 @@
       "expo-image",
       "expo-status-bar",
       "./plugins/with-no-internet-release.js",
+      "./plugins/with-secure-window.js",
       [
         "expo-secure-store",
         {

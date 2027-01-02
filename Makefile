@@ -157,7 +157,7 @@ test-deps:
 	node --test scripts/check-deps.test.js
 
 test-release-manifest: $(NODE_STAMP)
-	node --test plugins/with-no-internet-release.test.js scripts/check-release-manifest.test.js
+	node --test plugins/with-no-internet-release.test.js plugins/with-secure-window.test.js scripts/check-release-manifest.test.js
 
 test-op-sqlite:
 	node --test scripts/check-op-sqlite.test.js
