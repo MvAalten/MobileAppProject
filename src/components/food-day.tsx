@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { CopyFromDay } from '@/components/copy-from-day';
 import { CustomFoods } from '@/components/custom-foods';
 import { MealPresets } from '@/components/meal-presets';
 import { ThemedText } from '@/components/themed-text';
@@ -29,7 +30,9 @@ export function FoodDay() {
   /** The Custom foods and Meal presets screens are drawn over the Food tab. The Food tab stays mounted, so its state is kept. */
   const [customOpen, setCustomOpen] = useState(false);
   const [presetsOpen, setPresetsOpen] = useState(false);
-  const overlayOpen = customOpen || presetsOpen;
+  /** Copy from another day is drawn over the Food tab too, and appends to the shown day. */
+  const [copyOpen, setCopyOpen] = useState(false);
+  const overlayOpen = customOpen || presetsOpen || copyOpen;
 
   /** Closing the custom foods screen re-reads the food list, so the add form shows its changes. */
   const closeCustom = () => {
@@ -43,6 +46,12 @@ export function FoodDay() {
     void food.refresh();
   };
 
+  /** Closing copy re-reads the shown day, since a copy adds entries to it. */
+  const closeCopy = () => {
+    setCopyOpen(false);
+    void food.refresh();
+  };
+
   return (
     <>
       <ThemedView style={[styles.container, overlayOpen && styles.hidden]}>
@@ -53,6 +62,10 @@ export function FoodDay() {
             </ThemedText>
 
             <DayNav food={food} />
+
+            <View style={styles.row}>
+              <Button label="Copy from another day" onPress={() => setCopyOpen(true)} disabled={food.busy || !food.ready} />
+            </View>
 
             <View style={styles.row}>
               <Button label="Custom foods" onPress={() => setCustomOpen(true)} disabled={food.busy} />
@@ -80,6 +93,7 @@ export function FoodDay() {
       </ThemedView>
       {customOpen ? <CustomFoods onBack={closeCustom} /> : null}
       {presetsOpen ? <MealPresets day={food.day} onBack={closePresets} /> : null}
+      {copyOpen ? <CopyFromDay toDay={food.day} onBack={closeCopy} /> : null}
     </>
   );
 }
