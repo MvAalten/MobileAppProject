@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { CustomFoods } from '@/components/custom-foods';
 import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
@@ -24,36 +25,51 @@ import {
 
 export function FoodDay() {
   const food = useFoodDay();
+  /** The Custom foods screen is drawn over the Food tab. The Food tab stays mounted, so its state is kept. */
+  const [customOpen, setCustomOpen] = useState(false);
+
+  /** Closing the custom foods screen re-reads the food list, so the add form shows its changes. */
+  const closeCustom = () => {
+    setCustomOpen(false);
+    void food.refresh();
+  };
 
   return (
-    <ThemedView style={styles.container}>
-      <SafeAreaView style={styles.safeArea}>
-        <ScrollView contentContainerStyle={styles.content}>
-          <ThemedText type="subtitle" style={styles.centerText}>
-            Food
-          </ThemedText>
-
-          <DayNav food={food} />
-
-          {/* If the day did not load, the sections are hidden: an unknown day is not an empty day. */}
-          {!food.ready ? (
-            <ThemedText themeColor="textSecondary">Loading…</ThemedText>
-          ) : food.view === null ? null : (
-            <>
-              <GoalSection food={food} />
-              <EntriesSection food={food} />
-              <AddEntrySection food={food} />
-            </>
-          )}
-
-          {food.error ? (
-            <ThemedText type="smallBold" testID="food-error" style={styles.centerText}>
-              {food.error}
+    <>
+      <ThemedView style={[styles.container, customOpen && styles.hidden]}>
+        <SafeAreaView style={styles.safeArea}>
+          <ScrollView contentContainerStyle={styles.content}>
+            <ThemedText type="subtitle" style={styles.centerText}>
+              Food
             </ThemedText>
-          ) : null}
-        </ScrollView>
-      </SafeAreaView>
-    </ThemedView>
+
+            <DayNav food={food} />
+
+            <View style={styles.row}>
+              <Button label="Custom foods" onPress={() => setCustomOpen(true)} disabled={food.busy} />
+            </View>
+
+            {/* If the day did not load, the sections are hidden: an unknown day is not an empty day. */}
+            {!food.ready ? (
+              <ThemedText themeColor="textSecondary">Loading…</ThemedText>
+            ) : food.view === null ? null : (
+              <>
+                <GoalSection food={food} />
+                <EntriesSection food={food} />
+                <AddEntrySection food={food} />
+              </>
+            )}
+
+            {food.error ? (
+              <ThemedText type="smallBold" testID="food-error" style={styles.centerText}>
+                {food.error}
+              </ThemedText>
+            ) : null}
+          </ScrollView>
+        </SafeAreaView>
+      </ThemedView>
+      {customOpen ? <CustomFoods onBack={closeCustom} /> : null}
+    </>
   );
 }
 
@@ -298,6 +314,9 @@ const styles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.5,
+  },
+  hidden: {
+    display: 'none',
   },
   input: {
     minHeight: 44,

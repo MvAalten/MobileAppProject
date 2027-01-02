@@ -39,6 +39,8 @@ export type FoodDayState = {
   busy: boolean;
   previousDay: () => Promise<void>;
   nextDay: () => Promise<void>;
+  /** Reads the shown day and the food list again, e.g. after the custom foods screen changed them. */
+  refresh: () => Promise<void>;
   /** Resolves true when the goal was saved. */
   setGoal: (kcal: number) => Promise<boolean>;
   /** Resolves true when the goal was cleared. */
@@ -134,6 +136,14 @@ export function useFoodDay(): FoodDayState {
   const previousDay = useCallback(() => goToDay(-1), [goToDay]);
   const nextDay = useCallback(() => goToDay(1), [goToDay]);
 
+  const refresh = useCallback(async () => {
+    await once(() =>
+      attempt(async (sql) => {
+        apply(await readDay(sql, day));
+      }),
+    );
+  }, [apply, attempt, day, once]);
+
   /** Runs a write, then reads the shown day again. Resolves true only when the write was saved. */
   const write = useCallback(
     async (work: (sql: Connection) => Promise<void>): Promise<boolean> => {
@@ -181,6 +191,7 @@ export function useFoodDay(): FoodDayState {
     busy,
     previousDay,
     nextDay,
+    refresh,
     setGoal,
     clearGoal,
     addEntry,
