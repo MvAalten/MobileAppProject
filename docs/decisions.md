@@ -604,7 +604,7 @@ Emulator `fitness_api36` (Android 16, x86_64), debug build with Metro, run by a 
 - **The fingerprint prompt opens by itself once per lock** (`lockCount`), not on every render, so cancelling it does not reopen it; the "Use fingerprint" button opens it again.
 - **PIN pad instead of a `TextInput`**: no keyboard app sees or learns the PIN, no autofill, and the dots show only the length. Keys have accessibility labels ("Digit 1", "Delete digit", "Unlock").
 - **No reset text** on the lock screen: the PIN cannot be reset; "Delete all" in Settings (later ticket) is the way back, and until then clearing the app's storage in Android Settings. Both erase all data. The Delete-all ticket will have to reach its button from the lock screen, because Settings is behind the lock.
-- **Not done here (privacy-hardening ticket):** `FLAG_SECURE`. With the 30 s grace period the app is still unlocked when it goes to the background, so the recents thumbnail can show content.
+- **Not done here (privacy-hardening ticket):** `FLAG_SECURE`. With the 30 s grace period the app is still unlocked when it goes to the background, so the recents thumbnail can show content. Done in the privacy-hardening ticket: `plugins/with-secure-window.js` sets FLAG_SECURE in MainActivity.onCreate.
 
 ### Biometrics
 
@@ -669,7 +669,7 @@ Format: [docs/backup-format.md](backup-format.md). Code: `src/backup/`, `src/com
 
 - **Payload = random 32-byte inner key + a SQLCipher 4 copy of `fitness.db` encrypted with that key.** The copy is made on the shared connection (`getDatabase()`): `ATTACH DATABASE ? AS backup_export KEY ?` with `x'<hex>'` (bound parameters), `SELECT sqlcipher_export('backup_export')`, `PRAGMA backup_export.user_version = N`, `DETACH`. Then the file is read into memory and deleted with its `-journal`, `-wal` and `-shm` names, in a `finally`. No second op-sqlite object is opened, as the release-crash rule requires.
 - **The temp file lives in the app's private cache folder and is never plaintext**: its key only exists in memory. A file left by a killed export is unreadable and is deleted at the start of the next export (`backup-export-*` names only).
-- **SQLite's own temp files stay in memory**: op-sqlite builds SQLCipher with `SQLITE_TEMP_STORE=3`, so `sqlcipher_export` writes no temp files. No `PRAGMA temp_store` change was needed.
+- **SQLite's own temp files stay in memory**: op-sqlite builds SQLCipher with `SQLITE_TEMP_STORE=3`, so `sqlcipher_export` writes no temp files. No `PRAGMA temp_store` change was needed for the compiled-in setting; `openDatabase` also sets `PRAGMA temp_store = MEMORY` on every open (privacy-hardening ticket).
 - **A sanity check refuses a copy that starts with `SQLite format 3`** or is not a whole number of 4096-byte pages.
 - **The inner layer is kept on import too**: the payload can go to a temp file in the same form and be attached with the inner key, so import also never writes plaintext. Alternative: plaintext SQLite bytes as the payload (`VACUUM INTO` or an unencrypted ATTACH). Rejected: that needs a plaintext file on disk for a moment, on both export and import.
 - **The whole database is held in memory** (copy, ciphertext, file: about three times its size). Fine for a personal fitness database; streaming would need chunked AES-GCM and is left until a database gets large.

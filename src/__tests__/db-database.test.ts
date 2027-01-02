@@ -21,6 +21,7 @@ function makeConnection(overrides: Record<string, Handler> = {}) {
     'PRAGMA busy_timeout = 5000': async () => ({ rows: [{ timeout: 5000 }] }),
     'PRAGMA cipher_version': async () => ({ rows: [{ cipher_version: '4.21.0 community' }] }),
     'SELECT count(*) AS count FROM sqlite_master': async () => ({ rows: [{ count: 0 }] }),
+    'PRAGMA temp_store = MEMORY': async () => ({ rows: [] }),
     'PRAGMA journal_mode = WAL': async () => ({ rows: [{ journal_mode: 'wal' }] }),
     // Already at the newest schema, so migrate only reads the version.
     'PRAGMA main.user_version': async () => ({ rows: [{ user_version: LATEST_SCHEMA_VERSION }] }),
@@ -87,7 +88,7 @@ describe('openDatabase: success', () => {
     expect(mockOpen).toHaveBeenCalledWith('fitness.db', `x'${KEY}'`);
   });
 
-  it('runs busy_timeout, cipher_version, the sqlite_master read, WAL, then the schema version, in that order', async () => {
+  it('runs busy_timeout, cipher_version, the sqlite_master read, temp_store, WAL, then the schema version, in that order', async () => {
     const connection = makeConnection();
     mockOpen.mockReturnValue(connection);
     const db = await openDatabase(KEY);
@@ -95,6 +96,7 @@ describe('openDatabase: success', () => {
       'PRAGMA busy_timeout = 5000',
       'PRAGMA cipher_version',
       'SELECT count(*) AS count FROM sqlite_master',
+      'PRAGMA temp_store = MEMORY',
       'PRAGMA journal_mode = WAL',
       'PRAGMA main.user_version',
     ]);
