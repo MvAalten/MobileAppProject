@@ -7,6 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { getDatabase } from '@/db';
 import { listExercises, type Exercise } from '@/exercises';
+import { acquireWriteGate, releaseWriteGate } from '@/hooks/workout-write-gate';
 import { prefillForNextSet } from '@/workouts/history';
 import {
   addExerciseToWorkout,
@@ -76,13 +77,14 @@ export function useWorkoutLogger(): WorkoutLogger {
    * null without touching the database. This stops double taps from writing twice.
    */
   const once = useCallback(async <T,>(work: () => Promise<T>): Promise<T | null> => {
-    if (busyRef.current) return null;
+    if (busyRef.current || !acquireWriteGate()) return null;
     busyRef.current = true;
     setBusy(true);
     try {
       return await work();
     } finally {
       busyRef.current = false;
+      releaseWriteGate();
       setBusy(false);
     }
   }, []);

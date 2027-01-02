@@ -11,6 +11,7 @@
 import { useCallback, useRef, useState } from 'react';
 
 import { getDatabase } from '@/db';
+import { acquireWriteGate, releaseWriteGate } from '@/hooks/workout-write-gate';
 import { copyWorkout, type CopyWorkoutResult } from '@/workouts/copy-workout';
 import { copyBlockReason, copyResultSummary } from '@/workouts/copy-view-model';
 import { findOpenWorkoutId } from '@/workouts/gym-view-model';
@@ -58,13 +59,14 @@ export function useWorkoutCopy(): WorkoutCopy {
 
   /** Single-flight: work that starts while another runs returns null without touching the database. */
   const once = useCallback(async <T,>(work: () => Promise<T>): Promise<T | null> => {
-    if (busyRef.current) return null;
+    if (busyRef.current || !acquireWriteGate()) return null;
     busyRef.current = true;
     setBusy(true);
     try {
       return await work();
     } finally {
       busyRef.current = false;
+      releaseWriteGate();
       setBusy(false);
     }
   }, []);
