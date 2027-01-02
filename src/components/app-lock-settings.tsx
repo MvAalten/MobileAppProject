@@ -29,7 +29,7 @@ const PROMPTS: Record<Exclude<Flow['kind'], 'idle'>, string> = {
 };
 
 export const NO_RESET_TEXT =
-  'A forgotten PIN cannot be reset. Only "Delete all" (coming in a later version) starts over, and it erases all data.';
+  'A forgotten PIN cannot be reset. "Delete all data" in Settings needs the PIN too, so if it is lost, only clearing the app storage in Android Settings starts over, and it erases all data.';
 
 const TIMEOUT_TEXT = `The app locks when it starts and after ${formatWait(LOCK_TIMEOUT_MS)} in the background.`;
 

@@ -22,7 +22,7 @@ type LockScreenProps = {
 };
 
 export const FORGOT_PIN_TEXT =
-  'Forgot your PIN? It cannot be reset. The only way back in is "Delete all" in Settings, which erases all data (coming in a later version). Until then: Android Settings → Apps → this app → Storage → Clear storage, which also erases all data.';
+  'Forgot your PIN? It cannot be reset. "Delete all" in Settings needs the PIN, so it cannot help here. The way back in is Android Settings → Apps → this app → Storage → Clear storage, which also erases all data.';
 
 /** Full-screen and opaque: nothing of the app shows through. */
 export function LockScreen({ appLock, biometrics, lockCount, onUnlocked, now = Date.now }: LockScreenProps) {
