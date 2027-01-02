@@ -18,7 +18,6 @@ import type { RandomBytes } from './custom-foods';
 import {
   checkDay,
   type DiaryEntry,
-  DiaryFoodUnavailableError,
   DiaryInputError,
   type FoodSource,
   insertEntry,
@@ -168,6 +167,11 @@ export type CopySelectedInput = {
   toDay: string;
   /** The entry ids the user checked. Copied in the source day's creation order. */
   entryIds: readonly string[];
+  /**
+   * What the user saw for each checked entry. When given, a checked entry whose grams or portion
+   * label changed since the list was read is refused, not copied at the new amount.
+   */
+  seen?: readonly { id: string; grams: number; portionLabel: string | null }[];
 };
 
 export type CopySelectedOptions = {
@@ -180,7 +184,7 @@ export type CopySelectedOptions = {
  * Appends one new diary entry to `toDay` for each checked entry of `fromDay`, in one transaction, and
  * returns how many were written. The source day is only read. Nothing is written when a check fails:
  * a selected entry no longer on the day (`CopyFromDayError`), or an archived or missing food
- * (`DiaryFoodUnavailableError`, which names the food). Entries already on `toDay` are kept.
+ * (`CopyFromDayError`, which names the food). Entries already on `toDay` are kept.
  */
 export async function copySelectedEntries(
   sql: Sql,
@@ -207,11 +211,30 @@ export async function copySelectedEntries(
     }
     // Source order (creation order), not the order the user ticked them.
     const chosen = view.entries.filter((entry) => wanted.has(entry.id));
+    if (input.seen) {
+      const seenById = new Map(input.seen.map((row) => [row.id, row]));
+      for (const entry of chosen) {
+        const shown = seenById.get(entry.id);
+        if (shown && (shown.grams !== entry.grams || shown.portionLabel !== entry.portionLabel)) {
+          throw new CopyFromDayError(
+            `An entry you selected changed on ${from} after you opened the list. Nothing was copied. Reload the day and try again.`,
+          );
+        }
+      }
+    }
     // Check every food before the first write, so a refusal leaves the diary as it was.
     for (const entry of chosen) {
       const food = await readFood(tx, entry.foodSource, entry.foodId);
-      if (!food) throw new DiaryFoodUnavailableError(entry.foodId, 'missing');
-      if (food.archived) throw new DiaryFoodUnavailableError(food.name, 'archived');
+      if (!food) {
+        throw new CopyFromDayError(
+          `An entry you selected refers to a food that no longer exists. Nothing was copied. Reload the day and uncheck it.`,
+        );
+      }
+      if (food.archived) {
+        throw new CopyFromDayError(
+          `${food.name} is archived, so it cannot be copied. Nothing was copied. Uncheck it to copy the rest.`,
+        );
+      }
     }
     for (const entry of chosen) {
       const id = await newDiaryEntryId(options.randomBytes);

@@ -58,7 +58,12 @@ describe('useCopyFromDay', () => {
     expect(written).toBe(1);
     expect(copySelectedEntries).toHaveBeenCalledWith(
       expect.anything(),
-      { fromDay: '2026-03-01', toDay: '2026-03-02', entryIds: ['fd-1'] },
+      {
+        fromDay: '2026-03-01',
+        toDay: '2026-03-02',
+        entryIds: ['fd-1'],
+        seen: [expect.objectContaining({ id: 'fd-1' })],
+      },
       expect.anything(),
     );
     expect(result.current.copied).toBe(1);

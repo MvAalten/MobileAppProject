@@ -1,6 +1,6 @@
 import { MIGRATIONS } from '@/db/migrations';
 import { archiveCustomFood, createCustomFood, type CustomFood } from '@/food/custom-foods';
-import { DiaryFoodUnavailableError, DiaryInputError, listDay, logFood } from '@/food/diary';
+import { DiaryInputError, listDay, logFood } from '@/food/diary';
 import {
   canCopy,
   CopyFromDayError,
@@ -98,6 +98,39 @@ describe('copying checked entries into the shown day', () => {
     expect(await rowsOn(sql, SOURCE)).toEqual(before);
   });
 
+  it('refuses a checked entry whose grams changed after the list was read, and writes nothing', async () => {
+    const sql = await openDatabase();
+    const oats = await food(sql, 'Oats');
+    const id = await logFood(sql, { day: SOURCE, foodId: oats.id, grams: 200 }, opts());
+
+    // The user saw 50 g; the row now holds 200 g.
+    await expect(
+      copySelectedEntries(
+        sql,
+        {
+          fromDay: SOURCE,
+          toDay: TARGET,
+          entryIds: [id],
+          seen: [{ id, grams: 50, portionLabel: null }],
+        },
+        opts(),
+      ),
+    ).rejects.toBeInstanceOf(CopyFromDayError);
+    expect(await count(sql, TARGET)).toBe(0);
+  });
+
+  it('copies when the listed grams and portion label still match the row', async () => {
+    const sql = await openDatabase();
+    const oats = await food(sql, 'Oats');
+    const id = await logFood(sql, { day: SOURCE, foodId: oats.id, grams: 50, portionLabel: 'bowl' }, opts());
+    const copied = await copySelectedEntries(
+      sql,
+      { fromDay: SOURCE, toDay: TARGET, entryIds: [id], seen: [{ id, grams: 50, portionLabel: 'bowl' }] },
+      opts(),
+    );
+    expect(copied).toBe(1);
+  });
+
   it('is append-only: copying the same entries again adds them again', async () => {
     const sql = await openDatabase();
     const oats = await food(sql, 'Oats');
@@ -182,7 +215,7 @@ describe('archived and missing foods', () => {
     ).rejects.toThrow(/Old bar/);
     await expect(
       copySelectedEntries(sql, { fromDay: SOURCE, toDay: TARGET, entryIds: [oatsId, oldId] }, opts()),
-    ).rejects.toBeInstanceOf(DiaryFoodUnavailableError);
+    ).rejects.toThrow(/is archived, so it cannot be copied/);
     expect(await count(sql, TARGET)).toBe(0);
   });
 });

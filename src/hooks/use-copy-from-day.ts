@@ -145,7 +145,14 @@ export function useCopyFromDay(toDay: string): CopyFromDayState {
       const sql: Connection = (await getDatabase()).connection;
       const count = await copySelectedEntries(
         sql,
-        { fromDay: sourceDay, toDay, entryIds: [...selected] },
+        {
+          fromDay: sourceDay,
+          toDay,
+          entryIds: [...selected],
+          seen: entries
+            .filter((entry) => selected.has(entry.id))
+            .map((entry) => ({ id: entry.id, grams: entry.grams, portionLabel: entry.portionLabel })),
+        },
         { randomBytes: deviceCrypto.randomBytes },
       );
       setCopied(count);
@@ -157,7 +164,7 @@ export function useCopyFromDay(toDay: string): CopyFromDayState {
       writingRef.current = false;
       setWriting(false);
     }
-  }, [busy, ready, selected, sourceDay, toDay]);
+  }, [busy, entries, ready, selected, sourceDay, toDay]);
 
   return {
     sourceDay,

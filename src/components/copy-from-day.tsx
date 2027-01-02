@@ -31,12 +31,14 @@ type Props = {
 
 export function CopyFromDay({ toDay, onBack }: Props) {
   const copy = useCopyFromDay(toDay);
-  const [result, setResult] = useState<string | null>(null);
+  /** The copy result and the source day it was made from: shown only while that day is still the source. */
+  const [result, setResult] = useState<{ day: string; text: string } | null>(null);
 
   const runCopy = async () => {
     setResult(null);
+    const from = copy.sourceDay;
     const count = await copy.copy();
-    if (count !== null) setResult(copySummaryText(count, toDay));
+    if (count !== null) setResult({ day: from, text: copySummaryText(count, toDay) });
   };
 
   const copyEnabled = copy.ready && canCopy(copy.sourceDay, toDay, copy.selected.size, copy.busy);
@@ -107,9 +109,9 @@ export function CopyFromDay({ toDay, onBack }: Props) {
             </ThemedText>
           ) : null}
 
-          {result !== null && copy.error === null ? (
+          {result !== null && result.day === copy.sourceDay && copy.error === null ? (
             <ThemedText type="smallBold" testID="copy-result">
-              {result}
+              {result.text}
             </ThemedText>
           ) : null}
         </ScrollView>
