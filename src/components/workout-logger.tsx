@@ -12,6 +12,7 @@ import { ThemedText } from '@/components/themed-text';
 import { ThemedView } from '@/components/themed-view';
 import { WorkoutCopyPicker } from '@/components/workout-copy-picker';
 import { WorkoutHistory } from '@/components/workout-history';
+import { WorkoutProgress } from '@/components/workout-progress';
 import { BottomTabInset, MaxContentWidth, Spacing } from '@/constants/theme';
 import type { Exercise } from '@/exercises';
 import { useTheme } from '@/hooks/use-theme';
@@ -44,6 +45,8 @@ export function WorkoutLogger() {
   const [query, setQuery] = useState('');
   /** The History screen is drawn over the Gym screen. The Gym screen stays mounted, so its state is kept. */
   const [historyOpen, setHistoryOpen] = useState(false);
+  /** The Progress screen is drawn over the Gym screen the same way. */
+  const [progressOpen, setProgressOpen] = useState(false);
 
   const copy = useWorkoutCopy();
 
@@ -94,13 +97,16 @@ export function WorkoutLogger() {
 
   return (
     <>
-      <ThemedView style={[styles.container, historyOpen && styles.hidden]}>
+      <ThemedView style={[styles.container, (historyOpen || progressOpen) && styles.hidden]}>
         <SafeAreaView style={styles.safeArea}>
           <ScrollView contentContainerStyle={styles.content}>
             <ThemedText type="subtitle" style={styles.centerText}>
               Gym
             </ThemedText>
-            <Button label="History" onPress={() => setHistoryOpen(true)} disabled={logger.busy} />
+            <View style={styles.row}>
+              <Button label="History" onPress={() => setHistoryOpen(true)} disabled={logger.busy} />
+              <Button label="Progress" onPress={() => setProgressOpen(true)} />
+            </View>
 
             {!logger.ready ? (
               <ThemedText themeColor="textSecondary">Loading…</ThemedText>
@@ -193,6 +199,7 @@ export function WorkoutLogger() {
         </SafeAreaView>
       </ThemedView>
       {historyOpen ? <WorkoutHistory onBack={() => setHistoryOpen(false)} /> : null}
+      {progressOpen ? <WorkoutProgress onBack={() => setProgressOpen(false)} /> : null}
     </>
   );
 }
