@@ -239,38 +239,60 @@ export function useWorkoutLogger(): WorkoutLogger {
     [attempt, unit],
   );
 
-  const groupSuperset = useCallback(
-    async (workoutExerciseIds: string[]): Promise<boolean> => {
+  /**
+   * One grouping write, then a refresh, both inside the same gated step. A refused write shows its
+   * message and returns false. A saved write returns true even if the refresh fails; the refresh
+   * failure then says the grouping was saved, so it is never shown as a failed save.
+   */
+  const writeGrouping = useCallback(
+    async (write: (sql: Connection) => Promise<void>, savedText: string): Promise<boolean> => {
       if (!workout) return false;
       const workoutId = workout.id;
-      const written = await once(() =>
-        attempt(async (sql) => {
-          await setSuperset(sql, workoutId, workoutExerciseIds);
-          return true;
-        }),
-      );
-      if (written !== true) return false;
-      await reload();
-      return true;
+      const result = await once(async () => {
+        setError(null);
+        let sql: Connection;
+        try {
+          sql = (await getDatabase()).connection;
+          await write(sql);
+        } catch (caught) {
+          setError(messageOf(caught));
+          return false;
+        }
+        try {
+          const open = findOpenWorkoutId(await listWorkouts(sql));
+          setWorkout(open === null ? null : await getWorkout(sql, open));
+        } catch {
+          setError(savedText);
+        }
+        return true;
+      });
+      return result === true;
     },
-    [attempt, once, reload, workout],
+    [once, workout],
+  );
+
+  const groupSuperset = useCallback(
+    (workoutExerciseIds: string[]): Promise<boolean> => {
+      if (!workout) return Promise.resolve(false);
+      const workoutId = workout.id;
+      return writeGrouping(
+        (sql) => setSuperset(sql, workoutId, workoutExerciseIds).then(() => undefined),
+        'Grouping saved. The screen could not refresh; reopen the workout to see it.',
+      );
+    },
+    [workout, writeGrouping],
   );
 
   const ungroupSuperset = useCallback(
-    async (group: number): Promise<boolean> => {
-      if (!workout) return false;
+    (group: number): Promise<boolean> => {
+      if (!workout) return Promise.resolve(false);
       const workoutId = workout.id;
-      const written = await once(() =>
-        attempt(async (sql) => {
-          await clearSuperset(sql, workoutId, group);
-          return true;
-        }),
+      return writeGrouping(
+        (sql) => clearSuperset(sql, workoutId, group).then(() => undefined),
+        'Ungrouping saved. The screen could not refresh; reopen the workout to see it.',
       );
-      if (written !== true) return false;
-      await reload();
-      return true;
     },
-    [attempt, once, reload, workout],
+    [workout, writeGrouping],
   );
 
   return {
