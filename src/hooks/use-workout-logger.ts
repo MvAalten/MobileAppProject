@@ -9,6 +9,7 @@ import { getDatabase } from '@/db';
 import { listExercises, type Exercise } from '@/exercises';
 import { acquireWriteGate, releaseWriteGate } from '@/hooks/workout-write-gate';
 import { prefillForNextSet } from '@/workouts/history';
+import { clearSuperset, setSuperset } from '@/workouts/supersets';
 import {
   addExerciseToWorkout,
   finishWorkout,
@@ -60,6 +61,13 @@ export type WorkoutLogger = {
   /** Resolves true when the workout was finished. */
   finish: () => Promise<boolean>;
   changeUnit: (unit: WeightUnit) => Promise<void>;
+  /**
+   * Groups the given entries (in workout order) into a new superset. Resolves true only when the
+   * write succeeded; a refusal sets `error` with the data layer's message and resolves false.
+   */
+  groupSuperset: (workoutExerciseIds: string[]) => Promise<boolean>;
+  /** Removes a superset group. Resolves true only when the write succeeded. */
+  ungroupSuperset: (group: number) => Promise<boolean>;
 };
 
 export function useWorkoutLogger(): WorkoutLogger {
@@ -231,6 +239,62 @@ export function useWorkoutLogger(): WorkoutLogger {
     [attempt, unit],
   );
 
+  /**
+   * One grouping write, then a refresh, both inside the same gated step. A refused write shows its
+   * message and returns false. A saved write returns true even if the refresh fails; the refresh
+   * failure then says the grouping was saved, so it is never shown as a failed save.
+   */
+  const writeGrouping = useCallback(
+    async (write: (sql: Connection) => Promise<void>, savedText: string): Promise<boolean> => {
+      if (!workout) return false;
+      const workoutId = workout.id;
+      const result = await once(async () => {
+        setError(null);
+        let sql: Connection;
+        try {
+          sql = (await getDatabase()).connection;
+          await write(sql);
+        } catch (caught) {
+          setError(messageOf(caught));
+          return false;
+        }
+        try {
+          const open = findOpenWorkoutId(await listWorkouts(sql));
+          setWorkout(open === null ? null : await getWorkout(sql, open));
+        } catch {
+          setError(savedText);
+        }
+        return true;
+      });
+      return result === true;
+    },
+    [once, workout],
+  );
+
+  const groupSuperset = useCallback(
+    (workoutExerciseIds: string[]): Promise<boolean> => {
+      if (!workout) return Promise.resolve(false);
+      const workoutId = workout.id;
+      return writeGrouping(
+        (sql) => setSuperset(sql, workoutId, workoutExerciseIds).then(() => undefined),
+        'Grouping saved. The screen could not refresh; reopen the workout to see it.',
+      );
+    },
+    [workout, writeGrouping],
+  );
+
+  const ungroupSuperset = useCallback(
+    (group: number): Promise<boolean> => {
+      if (!workout) return Promise.resolve(false);
+      const workoutId = workout.id;
+      return writeGrouping(
+        (sql) => clearSuperset(sql, workoutId, group).then(() => undefined),
+        'Ungrouping saved. The screen could not refresh; reopen the workout to see it.',
+      );
+    },
+    [workout, writeGrouping],
+  );
+
   return {
     ready,
     workout,
@@ -246,5 +310,7 @@ export function useWorkoutLogger(): WorkoutLogger {
     saveSet,
     finish,
     changeUnit,
+    groupSuperset,
+    ungroupSuperset,
   };
 }
