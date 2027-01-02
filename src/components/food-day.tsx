@@ -35,9 +35,10 @@ export function FoodDay() {
 
           <DayNav food={food} />
 
+          {/* If the day did not load, the sections are hidden: an unknown day is not an empty day. */}
           {!food.ready ? (
             <ThemedText themeColor="textSecondary">Loading…</ThemedText>
-          ) : (
+          ) : food.view === null ? null : (
             <>
               <GoalSection food={food} />
               <EntriesSection food={food} />
@@ -98,7 +99,10 @@ function GoalSection({ food }: { food: FoodDayState }) {
       {status ? (
         <ThemedText testID="food-status">{statusSentence(status)}</ThemedText>
       ) : null}
-      <ThemedText testID="food-total">{totalText(food.view?.totals.kcal.total ?? null)}</ThemedText>
+      {/* Before the day is loaded (or if its read failed) the total is unknown, not an entry with no kcal. */}
+      <ThemedText testID="food-total">
+        {food.view ? totalText(food.view.totals.kcal.total) : 'Total not loaded.'}
+      </ThemedText>
       <View style={styles.row}>
         <TextInput
           accessibilityLabel="Calorie goal in kcal"
@@ -144,9 +148,14 @@ function EntriesSection({ food }: { food: FoodDayState }) {
             {`${entry.grams} g · ${entryKcalText(entry.kcal)}`}
           </ThemedText>
           {pendingId === entry.id ? (
-            <View style={styles.row}>
-              <Button label="Confirm delete" onPress={() => confirmDelete(entry.id)} disabled={food.busy} />
-              <Button label="Cancel" onPress={() => setPendingId(null)} disabled={food.busy} />
+            <View>
+              <ThemedText type="small" themeColor="textSecondary">
+                Delete this entry permanently? This cannot be undone.
+              </ThemedText>
+              <View style={styles.row}>
+                <Button label="Delete permanently" onPress={() => confirmDelete(entry.id)} disabled={food.busy} />
+                <Button label="Cancel" onPress={() => setPendingId(null)} disabled={food.busy} />
+              </View>
             </View>
           ) : (
             <View style={styles.row}>

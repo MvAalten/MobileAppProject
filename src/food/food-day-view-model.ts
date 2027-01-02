@@ -71,10 +71,12 @@ export function checkGoalInput(text: string): Checked<number> {
 
 /** The grams field: a number (a comma is accepted as the decimal mark) with at most 1 decimal. */
 export function checkGramsInput(text: string): Checked<number> {
-  const trimmed = text.trim().replace(',', '.');
+  const trimmed = text.trim();
   if (trimmed === '') return { ok: false, message: 'Enter the grams.' };
-  if (!/^\d+(\.\d+)?$/.test(trimmed)) return { ok: false, message: 'Grams must be a number, such as 150 or 42.5.' };
-  const grams = Number(trimmed);
+  // One decimal mark (a dot or a comma) with at most one digit after it. "1,000" is refused, not read as 1.
+  if (/^\d+[.,]\d{2,}$/.test(trimmed)) return { ok: false, message: 'Grams may have at most 1 decimal.' };
+  if (!/^\d+([.,]\d)?$/.test(trimmed)) return { ok: false, message: 'Grams must be a number, such as 150 or 42.5.' };
+  const grams = Number(trimmed.replace(',', '.'));
   try {
     return { ok: true, value: checkGrams(grams) };
   } catch (error) {
