@@ -174,3 +174,20 @@ export function rangeResultText(range: DateRange, deleted: RangeCounts): string 
       : '';
   return `${what} from ${range.from} to ${range.to}.${kept}`;
 }
+
+/**
+ * The one-line description shown above the range fields. It names only the kinds ticked, so the copy
+ * never promises a delete of a kind the user did not choose.
+ */
+export function rangeScopeText(kinds: RangeKinds): string {
+  const workouts = kinds.workouts === true;
+  const diary = kinds.diary === true;
+  if (!workouts && !diary) return 'Choose workouts, food diary entries, or both.';
+  if (workouts && diary) {
+    return 'Deletes finished workouts and food diary entries in the range (workouts by start day, diary entries by day), both days included. Open workouts are kept. A range can cover at most one year. It cannot be undone.';
+  }
+  if (workouts) {
+    return 'Deletes finished workouts whose start day is in the range, both days included. Open workouts are kept. A range can cover at most one year. It cannot be undone.';
+  }
+  return 'Deletes food diary entries whose day is in the range, both days included. A range can cover at most one year. It cannot be undone.';
+}

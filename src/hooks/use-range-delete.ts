@@ -3,9 +3,18 @@
  * itself, and the result text. Reads and writes go through `range-delete/delete.ts`; the rules (dates,
  * span, phrase, wording) are in `range-delete/rules.ts`.
  *
- * Single-flight: a preview or delete that starts while another runs returns without touching the
- * database, so a double tap cannot delete twice. Any change to the fields clears the preview, so the
- * delete can only run on a range whose counts the user has seen.
+ * What is guaranteed:
+ * - Single-flight: a preview or delete that starts while another runs returns without touching the
+ *   database, so a double tap cannot delete twice.
+ * - The phrase is checked here, not only in the UI: a wrong phrase returns false and deletes nothing.
+ * - Any change to the fields clears the preview (and the result and error). A preview that finishes
+ *   after a change, or after a newer preview started, is discarded instead of shown.
+ * - The delete is bound to the counts the user saw: the previewed counts are passed to `deleteRange`,
+ *   which recounts inside its transaction and deletes only when every count is equal. If the data
+ *   changed since the preview (a workout finished, a diary row added or removed), it deletes nothing and
+ *   the error asks the user to preview again. The preview is cleared after a failed delete for this reason.
+ * - Not guaranteed: protection against other writers outside this app connection. The recount and the
+ *   delete share one transaction on the app connection; that is the whole of the check.
  */
 import { useCallback, useRef, useState } from 'react';
 
@@ -43,7 +52,7 @@ export type RangeDeleteState = {
   previewRange: (from: string, to: string, kinds: RangeKinds) => Promise<void>;
   /** Deletes the previewed range. Only runs when `typed` is exactly the confirmation phrase and a preview exists. */
   deletePreviewed: (typed: string) => Promise<boolean>;
-  /** Clears the preview, the error and the result. Called when the fields change. */
+  /** Clears the preview, the error and the result, and discards any preview still in flight. Called when the fields change. */
   clear: () => void;
 };
 
@@ -58,6 +67,9 @@ export function useRangeDelete(): RangeDeleteState {
   const [preview, setPreview] = useState<RangePreview | null>(null);
   const [result, setResult] = useState<string | null>(null);
   const busyRef = useRef(false);
+  // Bumped when a preview starts and when the fields change. A preview result is applied only while
+  // its number is still the current one, so a stale count can never reappear after a change.
+  const requestRef = useRef(0);
 
   const once = useCallback(async <T,>(work: () => Promise<T>): Promise<T | null> => {
     if (busyRef.current) return null;
@@ -72,6 +84,7 @@ export function useRangeDelete(): RangeDeleteState {
   }, []);
 
   const clear = useCallback(() => {
+    requestRef.current += 1;
     setPreview(null);
     setError(null);
     setResult(null);
@@ -83,14 +96,18 @@ export function useRangeDelete(): RangeDeleteState {
       setPreview(null);
       const checked = checkRange(from, to, kinds);
       if (!checked.ok) {
+        requestRef.current += 1;
         setError(checked.message);
         return;
       }
       setError(null);
       await once(async () => {
+        const request = (requestRef.current += 1);
+        const isCurrent = () => request === requestRef.current;
         try {
           const sql = (await getDatabase()).connection;
           const counts = await countRange(sql, checked.range.from, checked.range.to, checked.kinds);
+          if (!isCurrent()) return;
           setPreview({
             range: checked.range,
             kinds: checked.kinds,
@@ -98,6 +115,7 @@ export function useRangeDelete(): RangeDeleteState {
             confirmText: rangeConfirmText(checked.range, counts),
           });
         } catch (caught) {
+          if (!isCurrent()) return;
           setError(messageOf(caught));
         }
       });
@@ -116,12 +134,17 @@ export function useRangeDelete(): RangeDeleteState {
       const outcome = await once(async () => {
         try {
           const sql = (await getDatabase()).connection;
-          const deleted = await deleteRange(sql, shown.range.from, shown.range.to, shown.kinds, { confirm: true });
+          const deleted = await deleteRange(sql, shown.range.from, shown.range.to, shown.kinds, {
+            confirm: true,
+            expected: shown.counts,
+          });
           setPreview(null);
           setError(null);
           setResult(rangeResultText(shown.range, deleted));
           return true;
         } catch (caught) {
+          // Nothing was deleted. The counts on screen may be stale, so the user previews again.
+          setPreview(null);
           setError(messageOf(caught));
           return false;
         }

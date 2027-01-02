@@ -6,7 +6,13 @@ import { Spacing } from '@/constants/theme';
 import { isDatabaseAvailable } from '@/db';
 import { useRangeDelete } from '@/hooks/use-range-delete';
 import { useTheme } from '@/hooks/use-theme';
-import { RANGE_CONFIRM_PHRASE, phraseMatches, rangeIsEmpty, type RangeKinds } from '@/range-delete/rules';
+import {
+  RANGE_CONFIRM_PHRASE,
+  phraseMatches,
+  rangeIsEmpty,
+  rangeScopeText,
+  type RangeKinds,
+} from '@/range-delete/rules';
 
 /**
  * Settings → "Delete by date range". Two dates (YYYY-MM-DD, inclusive), the kinds of data to delete
@@ -54,8 +60,7 @@ export function DeleteRangeSection() {
         Delete by date range
       </ThemedText>
       <ThemedText type="small" themeColor="textSecondary" style={styles.centerText}>
-        Deletes finished workouts and food diary entries whose day is in the range, both days included. Open workouts
-        are kept. A range can cover at most one year. It cannot be undone.
+        {rangeScopeText(kinds)}
       </ThemedText>
 
       <TextInput

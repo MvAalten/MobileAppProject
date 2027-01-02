@@ -120,4 +120,37 @@ describe('Delete by date range section', () => {
     await fireEvent.changeText(screen.getByLabelText('Confirmation phrase'), 'DELETE IN RANGE');
     expect(screen.getByTestId('delete-range-confirm-button')).toBeDisabled();
   });
+
+  it('clears the preview when the From date changes', async () => {
+    await render(<DeleteRangeSection />);
+    await previewJanuary();
+    await fireEvent.changeText(screen.getByLabelText('From date'), '2026-01-02');
+    expect(screen.queryByTestId('delete-range-confirm')).toBeNull();
+  });
+
+  it.each(['Workouts', 'Food diary'])('clears the preview when the %s chip is toggled', async (label) => {
+    await render(<DeleteRangeSection />);
+    await previewJanuary();
+    await fireEvent.press(screen.getByText(label));
+    expect(screen.queryByTestId('delete-range-confirm')).toBeNull();
+  });
+
+  it('states only the kinds that are ticked', async () => {
+    await render(<DeleteRangeSection />);
+    expect(screen.getByText(/^Deletes finished workouts and food diary entries in the range/)).toBeOnTheScreen();
+    await fireEvent.press(screen.getByText('Workouts'));
+    expect(screen.getByText(/^Deletes food diary entries whose day is in the range/)).toBeOnTheScreen();
+    expect(screen.queryByText(/finished workouts/)).toBeNull();
+    await fireEvent.press(screen.getByText('Food diary'));
+    await fireEvent.press(screen.getByText('Workouts'));
+    expect(screen.getByText(/^Deletes finished workouts whose start day is in the range/)).toBeOnTheScreen();
+    expect(screen.queryByText(/food diary/)).toBeNull();
+  });
 });
+
+async function previewJanuary() {
+  await fireEvent.changeText(screen.getByLabelText('From date'), '2026-01-01');
+  await fireEvent.changeText(screen.getByLabelText('To date'), '2026-01-31');
+  await fireEvent.press(screen.getByTestId('delete-range-preview'));
+  await waitFor(() => expect(screen.getByTestId('delete-range-confirm')).toBeOnTheScreen());
+}

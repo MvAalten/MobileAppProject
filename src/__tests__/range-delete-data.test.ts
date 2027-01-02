@@ -2,7 +2,7 @@ import { MIGRATIONS } from '@/db/migrations';
 import { EXERCISE_SEED } from '@/exercises/seed';
 import { insertEntry } from '@/food/diary';
 import { countRange, deleteRange } from '@/range-delete/delete';
-import { RangeDeleteInputError } from '@/range-delete/rules';
+import { emptyCounts, RangeDeleteInputError, type RangeKinds } from '@/range-delete/rules';
 
 import { openMemorySql, type MemorySql } from './helpers/memory-sql';
 
@@ -111,6 +111,11 @@ async function fixture(sql: MemorySql) {
 
 const RANGE = { from: '2026-01-01', to: '2026-01-31' };
 
+/** The options for a confirmed delete, with the counts a preview of the same range shows right now. */
+async function confirmed(sql: MemorySql, from: string, to: string, kinds: RangeKinds) {
+  return { confirm: true, expected: await countRange(sql, from, to, kinds) };
+}
+
 describe('countRange', () => {
   it('counts finished workouts, their entries and sets, open workouts kept, and diary entries in the range', async () => {
     const sql = await openApp();
@@ -165,7 +170,7 @@ describe('deleteRange: confirmation', () => {
     await fixture(sql);
     const before = await snapshot(sql);
     await expect(
-      deleteRange(sql, RANGE.from, RANGE.to, ALL, options as unknown as { confirm: boolean }),
+      deleteRange(sql, RANGE.from, RANGE.to, ALL, options as unknown as Parameters<typeof deleteRange>[4]),
     ).rejects.toThrow('Deleting a date range must be confirmed (confirm: true).');
     expect(await snapshot(sql)).toEqual(before);
     sql.close();
@@ -175,9 +180,9 @@ describe('deleteRange: confirmation', () => {
     const sql = await openApp();
     await fixture(sql);
     const before = await snapshot(sql);
-    await expect(deleteRange(sql, '2026-01-31', '2026-01-01', ALL, { confirm: true })).rejects.toThrow(
-      'From must be the same day or before To.',
-    );
+    await expect(
+      deleteRange(sql, '2026-01-31', '2026-01-01', ALL, { confirm: true, expected: emptyCounts() }),
+    ).rejects.toThrow('From must be the same day or before To.');
     expect(await snapshot(sql)).toEqual(before);
     sql.close();
   });
@@ -187,7 +192,7 @@ describe('deleteRange: what goes', () => {
   it('deletes the finished workouts in the range with their entries and sets, and the diary entries in the range', async () => {
     const sql = await openApp();
     await fixture(sql);
-    const result = await deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true });
+    const result = await deleteRange(sql, RANGE.from, RANGE.to, ALL, await confirmed(sql, RANGE.from, RANGE.to, ALL));
     expect(result).toEqual({ workouts: 2, exerciseEntries: 3, sets: 4, diaryEntries: 4, openWorkoutsKept: 1 });
 
     expect(await ids(sql, 'workouts')).toEqual(['W3', 'W4', 'W5']);
@@ -202,7 +207,7 @@ describe('deleteRange: what goes', () => {
   it('keeps the open workout even when it is in the range', async () => {
     const sql = await openApp();
     await fixture(sql);
-    await deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true });
+    await deleteRange(sql, RANGE.from, RANGE.to, ALL, await confirmed(sql, RANGE.from, RANGE.to, ALL));
     expect(await ids(sql, 'workouts')).toContain('W5');
     sql.close();
   });
@@ -210,7 +215,7 @@ describe('deleteRange: what goes', () => {
   it('deletes only workouts when only workouts are chosen, and leaves the diary alone', async () => {
     const sql = await openApp();
     await fixture(sql);
-    const result = await deleteRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false }, { confirm: true });
+    const result = await deleteRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false }, await confirmed(sql, RANGE.from, RANGE.to, { workouts: true, diary: false }));
     expect(result.diaryEntries).toBe(0);
     expect(await ids(sql, 'workouts')).toEqual(['W3', 'W4', 'W5']);
     expect((await sql.execute('SELECT count(*) AS n FROM food_diary_entries')).rows[0]!.n).toBe(6);
@@ -220,7 +225,7 @@ describe('deleteRange: what goes', () => {
   it('deletes only diary entries when only the diary is chosen, and leaves workouts alone', async () => {
     const sql = await openApp();
     await fixture(sql);
-    const result = await deleteRange(sql, RANGE.from, RANGE.to, { workouts: false, diary: true }, { confirm: true });
+    const result = await deleteRange(sql, RANGE.from, RANGE.to, { workouts: false, diary: true }, await confirmed(sql, RANGE.from, RANGE.to, { workouts: false, diary: true }));
     expect(result).toEqual({ workouts: 0, exerciseEntries: 0, sets: 0, diaryEntries: 4, openWorkoutsKept: 0 });
     expect(await ids(sql, 'workouts')).toEqual(['W1', 'W2', 'W3', 'W4', 'W5']);
     expect(await ids(sql, 'food_diary_entries')).toEqual(['D5', 'D6']);
@@ -230,7 +235,7 @@ describe('deleteRange: what goes', () => {
   it('includes a workout on the last minute of the to day and excludes the first minute after it', async () => {
     const sql = await openApp();
     await fixture(sql);
-    await deleteRange(sql, '2026-01-31', '2026-01-31', { workouts: true, diary: false }, { confirm: true });
+    await deleteRange(sql, '2026-01-31', '2026-01-31', { workouts: true, diary: false }, await confirmed(sql, '2026-01-31', '2026-01-31', { workouts: true, diary: false }));
     expect(await ids(sql, 'workouts')).toEqual(['W1', 'W3', 'W4', 'W5']);
     sql.close();
   });
@@ -239,7 +244,7 @@ describe('deleteRange: what goes', () => {
     const sql = await openApp();
     // 'custom-food-missing' has no row in custom_foods: the single delete does not check the food either.
     await addDiary(sql, 'DX', '2026-01-10', 'custom-food-missing');
-    const result = await deleteRange(sql, RANGE.from, RANGE.to, { workouts: false, diary: true }, { confirm: true });
+    const result = await deleteRange(sql, RANGE.from, RANGE.to, { workouts: false, diary: true }, await confirmed(sql, RANGE.from, RANGE.to, { workouts: false, diary: true }));
     expect(result.diaryEntries).toBe(1);
     expect(await ids(sql, 'food_diary_entries')).toEqual([]);
     sql.close();
@@ -253,7 +258,7 @@ describe('deleteRange: what goes', () => {
     }
     const counts = await countRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false });
     expect(counts.workouts).toBe(450);
-    const result = await deleteRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false }, { confirm: true });
+    const result = await deleteRange(sql, RANGE.from, RANGE.to, { workouts: true, diary: false }, await confirmed(sql, RANGE.from, RANGE.to, { workouts: true, diary: false }));
     expect(result).toMatchObject({ workouts: 450, exerciseEntries: 450, sets: 450 });
     expect(await ids(sql, 'workouts')).toEqual([]);
     expect((await sql.execute('SELECT count(*) AS n FROM workout_sets')).rows[0]!.n).toBe(0);
@@ -270,8 +275,82 @@ describe('deleteRange: one transaction', () => {
       "CREATE TRIGGER refuse_diary_delete BEFORE DELETE ON food_diary_entries BEGIN SELECT RAISE(ABORT, 'blocked'); END",
     );
     const before = await snapshot(sql);
-    await expect(deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true })).rejects.toThrow('blocked');
+    await expect(deleteRange(sql, RANGE.from, RANGE.to, ALL, await confirmed(sql, RANGE.from, RANGE.to, ALL))).rejects.toThrow('blocked');
     expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+});
+
+describe('deleteRange: the counts the user saw', () => {
+  it('deletes when the recount equals the previewed counts', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const preview = await countRange(sql, RANGE.from, RANGE.to, ALL);
+    const result = await deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true, expected: preview });
+    expect(result).toEqual(preview);
+    expect(await ids(sql, 'food_diary_entries')).toEqual(['D5', 'D6']);
+    sql.close();
+  });
+
+  it('refuses when a workout was finished after the preview, and deletes nothing', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const preview = await countRange(sql, RANGE.from, RANGE.to, ALL);
+    // W5 is the open workout in the range: finishing it changes the counts (it is no longer kept).
+    await sql.execute('UPDATE workouts SET finished_at = ? WHERE id = ?', [local(2026, 1, 15, 10, 0), 'W5']);
+    const before = await snapshot(sql);
+    await expect(deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true, expected: preview })).rejects.toThrow(
+      'The data changed since the preview, so nothing was deleted. Preview the range again.',
+    );
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+
+  it('refuses when a diary entry was added to the range after the preview, and deletes nothing', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const preview = await countRange(sql, RANGE.from, RANGE.to, ALL);
+    await addDiary(sql, 'D7', '2026-01-20');
+    const before = await snapshot(sql);
+    await expect(deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true, expected: preview })).rejects.toThrow(
+      'The data changed since the preview',
+    );
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+
+  it('refuses when the counts are not given at all', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const before = await snapshot(sql);
+    await expect(
+      deleteRange(sql, RANGE.from, RANGE.to, ALL, { confirm: true } as unknown as { confirm: boolean; expected: never }),
+    ).rejects.toThrow('needs the counts from the preview');
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+});
+
+describe('deleteRange: the span limit in the data path', () => {
+  it('refuses a range longer than one year, and changes nothing', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const before = await snapshot(sql);
+    // 2026-01-01 to 2027-01-02 is 366 days apart: one more than the limit.
+    await expect(
+      deleteRange(sql, '2026-01-01', '2027-01-02', ALL, { confirm: true, expected: emptyCounts() }),
+    ).rejects.toThrow(RangeDeleteInputError);
+    expect(await snapshot(sql)).toEqual(before);
+    sql.close();
+  });
+
+  it('accepts a range exactly at the limit (365 days apart)', async () => {
+    const sql = await openApp();
+    await fixture(sql);
+    const expected = await countRange(sql, '2026-01-01', '2027-01-01', ALL);
+    await expect(
+      deleteRange(sql, '2026-01-01', '2027-01-01', ALL, { confirm: true, expected }),
+    ).resolves.toBeDefined();
     sql.close();
   });
 });

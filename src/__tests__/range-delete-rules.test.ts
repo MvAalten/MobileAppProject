@@ -1,4 +1,5 @@
 import {
+  rangeScopeText,
   checkRange,
   dayInRange,
   dayNumber,
@@ -211,5 +212,19 @@ describe('preview and result text', () => {
     expect(rangeResultText(range, { ...emptyCounts(), openWorkoutsKept: 2 })).toBe(
       'Nothing was deleted from 2026-01-01 to 2026-01-31. 2 open workouts were kept.',
     );
+  });
+});
+
+describe('rangeScopeText', () => {
+  it('names only the kinds ticked', () => {
+    expect(rangeScopeText({ workouts: true, diary: true })).toMatch(/^Deletes finished workouts and food diary entries in the range/);
+    expect(rangeScopeText({ workouts: true, diary: false })).toMatch(/^Deletes finished workouts whose start day/);
+    expect(rangeScopeText({ workouts: false, diary: true })).toMatch(/^Deletes food diary entries whose day/);
+    expect(rangeScopeText({ workouts: false, diary: false })).toBe('Choose workouts, food diary entries, or both.');
+  });
+
+  it('does not mention the other kind', () => {
+    expect(rangeScopeText({ workouts: true, diary: false })).not.toMatch(/food diary/);
+    expect(rangeScopeText({ workouts: false, diary: true })).not.toMatch(/workouts/);
   });
 });

@@ -41,7 +41,22 @@ const CHUNK = 200;
 export type DeleteRangeOptions = {
   /** Must be exactly `true`. Any other value refuses the delete and changes nothing. */
   confirm: boolean;
+  /**
+   * The counts the user saw in the preview. Recounted inside the transaction; the delete runs only when
+   * every count is equal, otherwise it refuses and changes nothing.
+   */
+  expected: RangeCounts;
 };
+
+function sameCounts(a: RangeCounts, b: RangeCounts): boolean {
+  return (
+    a.workouts === b.workouts &&
+    a.exerciseEntries === b.exerciseEntries &&
+    a.sets === b.sets &&
+    a.diaryEntries === b.diaryEntries &&
+    a.openWorkoutsKept === b.openWorkoutsKept
+  );
+}
 
 export type DeleteRangeResult = RangeCounts;
 
@@ -133,8 +148,9 @@ export async function countRange(sql: Reader, from: unknown, to: unknown, kinds:
 
 /**
  * Deletes the workouts and/or food diary entries of the range, in one transaction. Refused (and nothing
- * changes) when `options.confirm` is not exactly `true`, or when the dates or kinds break a rule.
- * Returns the counts that were actually deleted.
+ * changes) when `options.confirm` is not exactly `true`, when `options.expected` is missing, when the
+ * dates or kinds break a rule, or when the recount inside the transaction differs from `options.expected`
+ * (the data changed since the preview). Returns the counts that were actually deleted.
  */
 export async function deleteRange(
   sql: Sql,
@@ -147,12 +163,23 @@ export async function deleteRange(
   if (options?.confirm !== true) {
     throw new RangeDeleteInputError('Deleting a date range must be confirmed (confirm: true).');
   }
+  if (!options.expected) {
+    throw new RangeDeleteInputError('Deleting a date range needs the counts from the preview. Nothing was deleted.');
+  }
   const checked = checkRange(from, to, kinds);
   if (!checked.ok) throw new RangeDeleteInputError(checked.message);
   const { range } = checked;
 
   let result: DeleteRangeResult | undefined;
   await sql.transaction(async (tx) => {
+    // The same counts the preview showed, read in this transaction before anything is deleted.
+    const found = await countRange(tx, range.from, range.to, checked.kinds);
+    if (!sameCounts(found, options.expected)) {
+      throw new RangeDeleteInputError(
+        'The data changed since the preview, so nothing was deleted. Preview the range again.',
+      );
+    }
+
     const deleted = emptyCounts();
 
     if (checked.kinds.workouts) {
